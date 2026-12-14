@@ -180,6 +180,14 @@ class SessionRegistry:
             removed += 1
         return removed
 
+    def total_upload_bytes(self) -> int:
+        """Total staged upload bytes across all live sessions."""
+        with self._lock:
+            return sum(
+                sum(len(v) for v in entry.data.get("uploads", {}).values())
+                for entry in self._store.values()
+            )
+
     def session_count(self) -> int:
         with self._lock:
             return len(self._store)

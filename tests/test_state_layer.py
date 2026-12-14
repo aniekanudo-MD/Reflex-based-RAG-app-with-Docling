@@ -1,3 +1,4 @@
+import asyncio
 import threading
 from types import SimpleNamespace
 
@@ -182,7 +183,7 @@ async def test_chat_cancel_path(registry):
     registry.set_value(state.session_id, "agent", FakeAgent())
     await ChatState.process_question.fn(state)
     assert state.is_streaming is False
-    assert "Generation stopped" in state.chat_history[-1].content
+    assert state.chat_history[-1].content == "partial"
 
 
 async def test_clear_all_then_rearm_polling_works(registry):
@@ -277,3 +278,40 @@ async def test_clear_during_indexing_discards_late_writes(registry, monkeypatch)
     await state._poll_once()
     assert state.documents[0].status == "error"
     assert registry.get_value(state.session_id, "doc_structures") is None
+
+
+def test_arm_polling_always_supersedes_old_generation(registry):
+    state = make_state(UploadState)
+    registry.update_values(
+        state.session_id, {"polling": True, "poll_token": "old"}
+    )
+    event = state._arm_polling()
+    assert event is not None
+    assert registry.get_value(state.session_id, "poll_token") != "old"
+    assert registry.get_value(state.session_id, "polling") is True
+
+
+async def test_retry_rejects_in_flight_document(registry):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="processing", task_id="t1")
+    ]
+    event = await UploadState.retry_document.fn(state, "doc-1")
+    assert event is None
+    assert state.documents[0].status == "processing"
+
+
+async def test_chat_cancel_works_before_first_token(registry):
+    state = make_state(ChatState)
+    state.current_question = "Stalled question"
+
+    class StalledAgent:
+        async def astream(self, payload, config, stream_mode):
+            registry.set_value("state-test-session", "chat_cancel", True)
+            await asyncio.sleep(5)
+            yield (SimpleNamespace(content="late"), {"langgraph_node": "agent"})
+
+    registry.set_value(state.session_id, "agent", StalledAgent())
+    await asyncio.wait_for(ChatState.process_question.fn(state), timeout=2.0)
+    assert state.is_streaming is False
+    assert "Generation stopped" in state.chat_history[-1].content

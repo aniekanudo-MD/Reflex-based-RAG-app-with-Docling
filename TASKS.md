@@ -1,8 +1,10 @@
+<!-- Historical task list from earlier iterations; some details are superseded by README.md/AGENTS.md. -->
+
 # RAG App Development Tasks
 
 ## Completed ✅
 - [x] Fix embedding count mismatch (manual upsert)
-- [x] Document Analysis with HTML pre-rendering
+- [x] Document Analysis with structured safe rendering (superseded HTML pre-rendering)
 - [x] Clear documents clears analysis state
 - [x] Major UI/UX redesign (dark mode, orange theme, sidebar upload)
 - [x] Fix Avatar color_scheme bug

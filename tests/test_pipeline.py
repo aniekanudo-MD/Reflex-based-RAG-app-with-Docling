@@ -98,3 +98,22 @@ def test_group_docling_docs_strips_only_real_batch_suffix():
     grouped = group_docling_docs(batches)
     assert sorted(grouped.keys()) == ["Notes (Pages 3).pdf", "report.pdf"]
     assert len(grouped["report.pdf"]) == 2
+
+
+def test_interpret_task_snapshot_handles_malformed_stats_and_collections():
+    snapshot = interpret_task_snapshot(
+        "SUCCESS",
+        result={
+            "success": True,
+            "stats": "not-a-dict",
+            "chunks": "not-a-list",
+            "doc_structures": [],
+            "available_documents": "nope",
+        },
+    )
+    assert snapshot["action"] == "complete"
+    assert snapshot["pages"] == 0
+    assert snapshot["chunks"] == 0
+    assert snapshot["chunks_data"] == []
+    assert snapshot["doc_structures"] == {}
+    assert snapshot["available_documents"] == []

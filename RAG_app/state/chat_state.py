@@ -1,6 +1,7 @@
 """State management for the chat interface."""
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 
@@ -129,28 +130,55 @@ class ChatState(BaseState):
                 session_id=self.session_id,
                 thread_id=self.thread_id,
             )
-            async for msg, metadata in agent.astream(
+            stream = agent.astream(
                 {"messages": [HumanMessage(content=question_text)]},
                 config=config,
                 stream_mode="messages",
-            ):
-                if registry.get_value(self.session_id, "chat_cancel", False):
-                    cancelled = True
-                    break
-                langgraph_node = str(metadata.get("langgraph_node", "")).lower()
-                if "tool" in langgraph_node:
-                    continue
-                if "agent" not in langgraph_node or not hasattr(msg, "content"):
-                    continue
-                content = extract_message_text(msg.content)
-                if not content:
-                    continue
-                accumulated += content
-                now = time.monotonic()
-                if now - last_flush >= 0.05:
-                    async with self:
-                        self._set_last_message(accumulated)
-                    last_flush = now
+            )
+            iterator = stream.__aiter__()
+            try:
+                while True:
+                    if registry.get_value(self.session_id, "chat_cancel", False):
+                        cancelled = True
+                        break
+                    next_task = asyncio.create_task(iterator.__anext__())
+                    while not next_task.done():
+                        if registry.get_value(self.session_id, "chat_cancel", False):
+                            cancelled = True
+                            next_task.cancel()
+                            break
+                        await asyncio.sleep(0.05)
+                    if cancelled:
+                        try:
+                            await next_task
+                        except (asyncio.CancelledError, StopAsyncIteration):
+                            pass
+                        break
+                    try:
+                        msg, metadata = next_task.result()
+                    except StopAsyncIteration:
+                        break
+                    langgraph_node = str(metadata.get("langgraph_node", "")).lower()
+                    if "tool" in langgraph_node:
+                        continue
+                    if "agent" not in langgraph_node or not hasattr(msg, "content"):
+                        continue
+                    content = extract_message_text(msg.content)
+                    if not content:
+                        continue
+                    accumulated += content
+                    now = time.monotonic()
+                    if now - last_flush >= 0.05:
+                        async with self:
+                            self._set_last_message(accumulated)
+                        last_flush = now
+            finally:
+                aclose = getattr(stream, "aclose", None)
+                if aclose is not None:
+                    try:
+                        await asyncio.wait_for(aclose(), timeout=1.0)
+                    except Exception:
+                        pass
 
             if cancelled:
                 accumulated = accumulated or "Generation stopped."

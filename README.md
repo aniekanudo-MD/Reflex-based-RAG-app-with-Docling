@@ -51,11 +51,12 @@ by default; destructive cleanup is opt-in via `RAG_PURGE_TASK_META=1` /
 | `ASSET_MAX_BYTES` | `26214400` | Max single extracted image size |
 | `ASSET_MAX_TOTAL_BYTES` | `104857600` | In-memory asset store budget |
 | `ASSET_BACKEND` | `auto` | `auto`, `redis`, or `memory` asset transport |
-
-Health check: `GET /api/health` reports Redis connectivity, API-key presence, and asset backend.
+| `MAX_TOTAL_UPLOAD_MB` | `512` | Process-wide staged upload budget |
 | `REDIS_URL` | `redis://localhost:6379/0` | Celery broker/result backend |
 | `CELERY_QUEUE` | `rag_tasks` | Dedicated task queue |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
+
+Health check: `GET /api/health` reports Redis connectivity, API-key presence, and asset backend.
 
 ### Codespaces
 

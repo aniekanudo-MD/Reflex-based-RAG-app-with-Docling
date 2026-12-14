@@ -181,22 +181,12 @@ class DocumentProcessor:
     def _process_single_stream(
         self, filename: str, file_bytes: bytes, ext: str
     ) -> tuple[list[Document], list[Any]]:
-        from docling.datamodel.base_models import InputFormat
         from docling.datamodel.document import DocumentStream
 
-        fmt_map = {
-            ".docx": InputFormat.DOCX,
-            ".pptx": InputFormat.PPTX,
-            ".html": InputFormat.HTML,
-            ".htm": InputFormat.HTML,
-        }
-        input_format = fmt_map.get(ext, InputFormat.HTML)
         source = DocumentStream(name=filename, stream=BytesIO(file_bytes))
 
         try:
-            # Format options are only registered for PDF in the default converter;
-            # Docling auto-detects non-PDF input formats from the stream/extension.
-            _ = input_format
+            # Docling auto-detects non-PDF input formats from stream/extension.
             result = self.converter.convert(source)
             doc = result.document
         except Exception as exc:

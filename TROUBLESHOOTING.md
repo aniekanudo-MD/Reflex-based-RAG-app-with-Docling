@@ -37,8 +37,9 @@ Reflex text/table components, never injected as raw HTML. Do not reintroduce
 `rx.html()` with document content.
 
 ### Reflex polling in Codespaces
-`start.sh` conditionally applies `patch_reflex_event.py` when `CODESPACE_NAME`
-is set. Set `RAG_DISABLE_POLLING_PATCH=1` to opt out.
+If websocket transport fails in Codespaces, set `RAG_APPLY_POLLING_PATCH=1`
+before running `start.sh`. The patch rewrites installed Reflex source and is
+explicitly opt-in; local development uses websocket transport by default.
 
 ## Performance notes
 

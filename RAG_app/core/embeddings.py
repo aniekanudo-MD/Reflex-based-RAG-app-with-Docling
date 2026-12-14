@@ -95,7 +95,12 @@ class GeminiEmbedder:
         return all_embeddings
 
     def _acquire_rate_slot(self) -> None:
-        """Process-wide pacing so concurrent embedders respect the same RPM."""
+        """Process-wide pacing so concurrent embedders respect the same RPM.
+
+        The module lock intentionally spans the sleep to serialize requests from
+        all threads/embedders in this process; callers invoke it from worker
+        threads (``asyncio.to_thread``) so the event loop is never blocked.
+        """
         global _next_slot_at
         interval = 60.0 / self.rpm_limit
         with _rate_lock:

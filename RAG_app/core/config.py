@@ -55,6 +55,7 @@ class Settings:
     asset_max_bytes: int = 25 * 1024 * 1024
     asset_max_total_bytes: int = 100 * 1024 * 1024
     max_session_upload_bytes: int = 100 * 1024 * 1024
+    max_total_upload_bytes: int = 512 * 1024 * 1024
     celery_queue: str = "rag_tasks"
 
     def __post_init__(self) -> None:
@@ -77,6 +78,10 @@ class Settings:
         if self.max_session_upload_bytes < self.max_upload_bytes:
             raise ConfigurationError(
                 "MAX_SESSION_UPLOAD_MB must be >= MAX_UPLOAD_MB"
+            )
+        if self.max_total_upload_bytes < self.max_session_upload_bytes:
+            raise ConfigurationError(
+                "MAX_TOTAL_UPLOAD_MB must be >= MAX_SESSION_UPLOAD_MB"
             )
 
     @classmethod
@@ -103,6 +108,14 @@ class Settings:
                 values,
                 "MAX_SESSION_UPLOAD_MB",
                 100,
+                minimum=1,
+            )
+            * 1024
+            * 1024,
+            max_total_upload_bytes=_parse_int(
+                values,
+                "MAX_TOTAL_UPLOAD_MB",
+                512,
                 minimum=1,
             )
             * 1024

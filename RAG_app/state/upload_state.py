@@ -163,6 +163,14 @@ class UploadState(BaseState):
                     raise UploadValidationError(
                         "Session upload limit exceeded; clear documents and try again"
                     )
+                registry = get_registry()
+                if (
+                    registry.total_upload_bytes() + len(data)
+                    > settings.max_total_upload_bytes
+                ):
+                    raise UploadValidationError(
+                        "Server upload memory budget reached; clear documents or retry later"
+                    )
                 doc.filename = safe_name
                 doc.size_mb = round(len(data) / (1024 * 1024), 4)
                 doc.status = "uploaded"
@@ -255,14 +263,9 @@ class UploadState(BaseState):
         return self._arm_polling()
 
     def _arm_polling(self):
+        """Arm a fresh polling generation; stale loops exit on token mismatch."""
         registry = get_registry()
         self._ensure_session()
-        has_live_loop = bool(
-            registry.get_value(self.session_id, "polling", False)
-            and registry.get_value(self.session_id, "poll_token", "")
-        )
-        if has_live_loop:
-            return None
         token = uuid.uuid4().hex
         registry.update_values(
             self.session_id, {"polling": True, "poll_token": token}
@@ -303,6 +306,8 @@ class UploadState(BaseState):
             for doc_id, task_id in docs_snapshot:
                 doc = self._get_doc(doc_id)
                 if doc is None or doc.task_id != task_id:
+                    continue
+                if doc.status not in ("queued", "processing"):
                     continue
                 if (
                     doc.queued_at
@@ -562,7 +567,7 @@ class UploadState(BaseState):
     @rx.event
     async def retry_document(self, doc_id: str):
         doc = self._get_doc(doc_id)
-        if doc is None:
+        if doc is None or doc.status in PROCESSING_STATUSES:
             return None
         doc.status = "uploaded"
         doc.error_message = ""

@@ -48,7 +48,8 @@ def _check_signature(ext: str, data: bytes, settings: Settings) -> None:
             raise
         except (zipfile.BadZipFile, OSError) as exc:
             raise UploadValidationError("Office document is not a valid zip container") from exc
-        if uncompressed > max(settings.max_upload_bytes * 5, 256 * 1024 * 1024):
+        # Bound zip-bomb expansion relative to the configured upload limit.
+        if uncompressed > settings.max_upload_bytes * 4:
             raise UploadValidationError("Office document expands beyond the allowed size")
     if ext in (".html", ".htm") and b"file://" in data.lower():
         raise UploadValidationError("HTML documents may not reference local file:// resources")

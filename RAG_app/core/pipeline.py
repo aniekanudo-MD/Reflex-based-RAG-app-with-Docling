@@ -46,13 +46,14 @@ def _field_value(item: Any, key: str, default: Any = None) -> Any:
 
 def update_document_stats(documents: Iterable[Any]) -> dict[str, Any]:
     docs = list(documents)
+    accepted = [d for d in docs if _field_value(d, "status", "") != "error"]
     completed = [d for d in docs if _field_value(d, "status", "") == "completed"]
     completed_pages = sum(int(_field_value(d, "pages", 0) or 0) for d in completed)
     completed_chunks = sum(int(_field_value(d, "chunks", 0) or 0) for d in completed)
     return {
-        "total_files": len(docs),
+        "total_files": len(accepted),
         "total_size_mb": round(
-            sum(float(_field_value(d, "size_mb", 0.0) or 0.0) for d in docs), 2
+            sum(float(_field_value(d, "size_mb", 0.0) or 0.0) for d in accepted), 2
         ),
         "total_pages": completed_pages,
         "vector_count": completed_chunks,
@@ -141,14 +142,25 @@ def interpret_task_snapshot(
     if state == "SUCCESS":
         data = result if isinstance(result, dict) else {}
         if data.get("success"):
-            stats = data.get("stats") or {}
+            stats = data.get("stats")
+            if not isinstance(stats, dict):
+                stats = {}
+            chunks = data.get("chunks")
+            if not isinstance(chunks, list):
+                chunks = []
+            structures = data.get("doc_structures")
+            if not isinstance(structures, dict):
+                structures = {}
+            available = data.get("available_documents")
+            if not isinstance(available, list):
+                available = []
             return {
                 "action": "complete",
                 "pages": int(stats.get("pages", 0) or 0),
                 "chunks": int(stats.get("chunks", 0) or 0),
-                "chunks_data": list(data.get("chunks") or []),
-                "doc_structures": dict(data.get("doc_structures") or {}),
-                "available_documents": list(data.get("available_documents") or []),
+                "chunks_data": list(chunks),
+                "doc_structures": dict(structures),
+                "available_documents": list(available),
             }
         return {
             "action": "error",
