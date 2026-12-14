@@ -6,8 +6,8 @@ the transport config. This patch makes it check config.transport first.
 
 Run this before 'reflex init' or 'reflex run'.
 """
-import sys
 import site
+import sys
 from pathlib import Path
 
 

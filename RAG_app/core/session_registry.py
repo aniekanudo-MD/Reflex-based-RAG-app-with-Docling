@@ -1,50 +1,148 @@
+"""Session-scoped registry with locking, TTL, and cleanup.
+
+Keeps non-serializable backend objects (vector stores, agents, uploads, parsed
+structures) out of Reflex state while guaranteeing per-session isolation.
 """
-Session-scoped registry for multi-user isolation.
-Keeps non-serializable backend objects (vectorstores, agents, docling docs)
-out of Reflex state.
-"""
+from __future__ import annotations
+
+import threading
+import time
 import uuid
-from typing import Dict, Any
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .config import get_settings
+
+
+@dataclass
+class _SessionEntry:
+    created_at: float
+    last_accessed: float
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 class SessionRegistry:
-    """Lightweight in-memory registry keyed by session_id."""
+    """Thread-safe in-memory session store."""
 
-    def __init__(self):
-        self._store: Dict[str, Dict[str, Any]] = {}
+    def __init__(
+        self,
+        ttl_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._ttl = ttl_seconds if ttl_seconds is not None else get_settings().session_ttl_seconds
+        self._clock = clock
+        self._store: dict[str, _SessionEntry] = {}
+        self._lock = threading.RLock()
 
-    def create_session(self) -> str:
-        session_id = str(uuid.uuid4())
-        self._store[session_id] = {}
-        return session_id
+    def create_session(self, session_id: str | None = None) -> str:
+        sid = session_id or str(uuid.uuid4())
+        now = self._clock()
+        with self._lock:
+            self._store[sid] = _SessionEntry(created_at=now, last_accessed=now)
+        return sid
 
-    def get(self, session_id: str) -> Dict[str, Any]:
-        return self._store.get(session_id, {})
+    def _entry(self, session_id: str, touch: bool = True) -> _SessionEntry | None:
+        entry = self._store.get(session_id)
+        if entry is not None and touch:
+            entry.last_accessed = self._clock()
+        return entry
 
-    def set(self, session_id: str, key: str, value: Any):
-        if session_id not in self._store:
-            self._store[session_id] = {}
-        self._store[session_id][key] = value
+    def contains(self, session_id: str) -> bool:
+        with self._lock:
+            return self._entry(session_id) is not None
 
-    def clear(self, session_id: str):
-        if session_id in self._store:
-            entry = self._store[session_id]
-            vs = entry.get("vectorstore")
-            if vs:
-                try:
-                    vs.delete_collection()
-                except Exception:
-                    pass
-            self._store[session_id] = {}
+    def touch(self, session_id: str) -> None:
+        with self._lock:
+            self._entry(session_id)
 
-    def delete(self, session_id: str):
+    def get(self, session_id: str) -> dict[str, Any]:
+        """Return a shallow snapshot; mutating it does not mutate the registry."""
+        with self._lock:
+            entry = self._entry(session_id)
+            return dict(entry.data) if entry is not None else {}
+
+    def get_value(self, session_id: str, key: str, default: Any = None) -> Any:
+        with self._lock:
+            entry = self._entry(session_id)
+            if entry is None:
+                return default
+            return entry.data.get(key, default)
+
+    def set_value(self, session_id: str, key: str, value: Any, touch: bool = True) -> None:
+        now = self._clock()
+        with self._lock:
+            entry = self._store.get(session_id)
+            if entry is None:
+                entry = _SessionEntry(created_at=now, last_accessed=now)
+                self._store[session_id] = entry
+            elif touch:
+                entry.last_accessed = now
+            entry.data[key] = value
+
+    def update_values(self, session_id: str, values: dict[str, Any]) -> None:
+        now = self._clock()
+        with self._lock:
+            entry = self._store.get(session_id)
+            if entry is None:
+                entry = _SessionEntry(created_at=now, last_accessed=now)
+                self._store[session_id] = entry
+            else:
+                entry.last_accessed = now
+            entry.data.update(values)
+
+    def delete_value(self, session_id: str, key: str) -> None:
+        with self._lock:
+            entry = self._store.get(session_id)
+            if entry is not None:
+                entry.data.pop(key, None)
+                entry.last_accessed = self._clock()
+
+    def clear(self, session_id: str) -> None:
+        with self._lock:
+            entry = self._entry(session_id)
+            vectorstore = entry.data.get("vectorstore") if entry else None
+            if entry is not None:
+                entry.data = {}
+        if vectorstore is not None:
+            try:
+                vectorstore.delete_collection()
+            except Exception:
+                pass
+
+    def delete(self, session_id: str) -> None:
         self.clear(session_id)
-        if session_id in self._store:
-            del self._store[session_id]
+        with self._lock:
+            self._store.pop(session_id, None)
+
+    def purge_expired(self, now: float | None = None) -> int:
+        current = self._clock() if now is None else now
+        with self._lock:
+            expired = [
+                sid
+                for sid, entry in self._store.items()
+                if current - entry.last_accessed >= self._ttl
+            ]
+        for sid in expired:
+            self.delete(sid)
+        return len(expired)
+
+    def session_count(self) -> int:
+        with self._lock:
+            return len(self._store)
 
 
 _registry = SessionRegistry()
+_registry_lock = threading.Lock()
 
 
 def get_registry() -> SessionRegistry:
+    return _registry
+
+
+def reset_registry(ttl_seconds: float | None = None) -> SessionRegistry:
+    """Test helper: replace the global registry with a fresh instance."""
+    global _registry
+    with _registry_lock:
+        _registry = SessionRegistry(ttl_seconds=ttl_seconds)
     return _registry

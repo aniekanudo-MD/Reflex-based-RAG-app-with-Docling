@@ -1,80 +1,80 @@
+"""Celery tasks for document parsing and chunking.
+
+Returns plain JSON-serializable dicts for all outcomes and never manually sets
+FAILURE state or stores raw exceptions (avoids Celery Redis result corruption).
+Embedding/indexing happens in the backend without blocking the event loop.
 """
-Celery tasks for document processing.
-CPU-bound work runs in separate worker processes.
-Returns a plain dict for all outcomes; never raises self.retry().
-The UI polls result.state and checks data["success"].
-"""
-import time
-import psutil
-from typing import Dict, Any
+from __future__ import annotations
+
+from typing import Any
 
 from .celery_app import celery_app
-from .document_processor import DocumentProcessor
-from .vector_store import VectorStoreManager
-from .structure import DocumentStructureVisualizer
+from .document_processor import (
+    DocumentProcessingError,
+    count_extracted_pages,
+    get_document_processor,
+)
 from .logging_config import logger
+from .pipeline import (
+    decode_upload,
+    group_docling_docs,
+    serialize_chunks,
+)
+from .structure import DocumentStructureVisualizer
+from .vector_store import VectorStoreManager
 
 
-@celery_app.task(bind=True)
-def process_document_task(self, file_data: bytes, filename: str, doc_id: str) -> Dict[str, Any]:
-    """
-    Process a single document: Docling -> chunking -> prepare vectors.
-    Runs in a Celery worker process with full isolation.
-    Returns a JSON-safe dict so the JSON result backend never stores
-    a raw exception object (which corrupts Redis metadata).
-    """
-    self.update_state(state="STARTED", meta={"progress": 5, "message": "Checking system resources..."})
+def _failure(doc_id: str, error: str, pages: int = 0, chunks: int = 0) -> dict[str, Any]:
+    return {
+        "success": False,
+        "error": error,
+        "doc_id": doc_id,
+        "pages": pages,
+        "chunks": chunks,
+    }
 
-    # Resource throttling: if CPU is very high, wait briefly before starting
+
+@celery_app.task(bind=True, name="RAG_app.core.celery_tasks.process_document_task")
+def process_document_task(self, file_data: str, filename: str, doc_id: str) -> dict[str, Any]:
+    """Parse one document with Docling and prepare chunk/structure data."""
+    self.update_state(
+        state="STARTED",
+        meta={"progress": 10, "message": "Parsing document with Docling..."},
+    )
+
     try:
-        cpu_percent = psutil.cpu_percent(interval=1)
-        if cpu_percent > 85:
-            logger.warning("cpu_throttle", cpu=cpu_percent, doc_id=doc_id, filename=filename)
-            self.update_state(state="STARTED", meta={"progress": 5, "message": f"CPU at {cpu_percent}%, throttling..."})
-            time.sleep(30)
-    except Exception as throttle_err:
-        logger.warning("cpu_check_failed", error=str(throttle_err), doc_id=doc_id)
-
-    try:
-        # Docling processing
-        self.update_state(state="STARTED", meta={"progress": 10, "message": "Parsing document with Docling..."})
-        processor = DocumentProcessor()
-        documents, docling_docs = processor.process_uploaded_files([(filename, file_data)])
-
+        raw_bytes = decode_upload(file_data)
+        processor = get_document_processor()
+        documents, docling_docs = processor.process_uploaded_files([(filename, raw_bytes)])
         if not documents:
-            logger.error("docling_no_output", doc_id=doc_id, filename=filename)
-            return {
-                "success": False,
-                "error": "No text content extracted from document",
-                "doc_id": doc_id,
-                "pages": 0,
-                "chunks": 0,
-            }
+            return _failure(doc_id, "No text content extracted from document")
 
-        total_pages = sum(doc.metadata.get("total_pages", 0) for doc in documents)
-        self.update_state(state="STARTED", meta={"progress": 40, "message": f"Extracted {total_pages} pages. Chunking..."})
+        total_pages = count_extracted_pages(documents)
+        self.update_state(
+            state="STARTED",
+            meta={
+                "progress": 45,
+                "message": f"Extracted {total_pages} pages. Chunking...",
+            },
+        )
 
-        # Chunking
         vs_manager = VectorStoreManager()
         chunks = vs_manager.chunk_documents(documents)
-        self.update_state(state="STARTED", meta={"progress": 50, "message": f"Created {len(chunks)} chunks. Embedding..."})
+        serialized_chunks = serialize_chunks(chunks, doc_id)
 
-        # Prepare serializable data
-        serialized_chunks = [
-            {"page_content": c.page_content, "metadata": {**c.metadata, "doc_id": doc_id}}
-            for c in chunks
-        ]
+        self.update_state(
+            state="STARTED",
+            meta={
+                "progress": 75,
+                "message": f"Prepared {len(serialized_chunks)} chunks. Building structure...",
+            },
+        )
 
-        # Build per-document structure
-        doc_structures = {}
-        if docling_docs:
-            base_name = filename
-            if " (Pages" in base_name:
-                base_name = base_name.split(" (Pages")[0]
-            vis = DocumentStructureVisualizer(docling_docs)
-            doc_structures[base_name] = vis.export_full_structure()
-
-        self.update_state(state="STARTED", meta={"progress": 70, "message": "Embeddings complete. Indexing..."})
+        doc_structures: dict[str, Any] = {}
+        grouped = group_docling_docs(docling_docs)
+        for base_name, batches in sorted(grouped.items()):
+            visualizer = DocumentStructureVisualizer(batches)
+            doc_structures[base_name] = visualizer.export_full_structure()
 
         return {
             "success": True,
@@ -84,19 +84,23 @@ def process_document_task(self, file_data: bytes, filename: str, doc_id: str) ->
             "available_documents": sorted(doc_structures.keys()),
             "stats": {
                 "pages": total_pages,
-                "chunks": len(chunks),
+                "chunks": len(serialized_chunks),
             },
         }
-
-    except Exception as e:
-        error_str = str(e)
-        logger.error("processing_task_failed", error=error_str, doc_id=doc_id, filename=filename, exc_info=True)
-        # Return failure as a plain dict — Celery stores this in SUCCESS state.
-        # The polling code checks data["success"] and shows the error in the UI.
-        return {
-            "success": False,
-            "error": error_str,
-            "doc_id": doc_id,
-            "pages": 0,
-            "chunks": 0,
-        }
+    except DocumentProcessingError as exc:
+        logger.error(
+            "document_processing_failed",
+            error=str(exc),
+            doc_id=doc_id,
+            filename=filename,
+        )
+        return _failure(doc_id, str(exc))
+    except Exception as exc:
+        logger.error(
+            "processing_task_failed",
+            error=str(exc),
+            doc_id=doc_id,
+            filename=filename,
+            exc_info=True,
+        )
+        return _failure(doc_id, f"Processing failed: {exc}")

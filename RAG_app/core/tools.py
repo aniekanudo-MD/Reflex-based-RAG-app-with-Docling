@@ -1,42 +1,46 @@
-"""
-Agent tools for document search and retrieval.
-"""
+"""Agent tools for document search and retrieval."""
+from __future__ import annotations
+
+import asyncio
 from typing import Annotated
+
 from langchain_core.tools import tool
-from langchain_chroma import Chroma
+
+from .logging_config import logger
 
 
-def create_search_tool(vectorstore: Chroma):
-    """
-    Create a search tool bound to a Chroma vector store.
-    """
+def create_search_tool(vectorstore, k: int = 8):
+    """Create an async, non-blocking search tool bound to a vector store."""
 
     @tool
-    def search_documents(query: Annotated[str, "The search query or question about the documents"]) -> str:
-        """
-        Search the uploaded documents for relevant information.
-        Use this tool when you need to find specific information from the uploaded documents.
+    async def search_documents(
+        query: Annotated[str, "The search query or question about the documents"],
+    ) -> str:
+        """Search the uploaded documents for relevant information.
+
+        Use this tool when you need to find specific information from the
+        uploaded documents.
         """
         try:
-            results = vectorstore.similarity_search(query, k=8)
-
+            results = await asyncio.to_thread(
+                lambda: vectorstore.similarity_search(query, k=k)
+            )
             if not results:
                 return "No relevant information found in the documents for this query."
 
             context_parts = []
-            for i, doc in enumerate(results, 1):
-                source = doc.metadata.get('filename', doc.metadata.get('source', 'Unknown source'))
-                page = doc.metadata.get('page', 'Unknown Page')
-                content = doc.page_content.strip()
-
+            for index, doc in enumerate(results, 1):
+                metadata = getattr(doc, "metadata", {}) or {}
+                source = metadata.get("filename", metadata.get("source", "Unknown source"))
+                page = metadata.get("page", "Unknown Page")
+                content = str(getattr(doc, "page_content", "")).strip()
                 context_parts.append(
-                    f"[Source {i}: {source} (Page {page})]\n"
+                    f"[Source {index}: {source} (Page {page})]\n"
                     f"Content: {content}\n"
                 )
-
             return "\n---\n".join(context_parts)
-
-        except Exception as e:
-            return f"Error searching documents: {str(e)}"
+        except Exception as exc:
+            logger.error("search_tool_error", error=str(exc))
+            return f"Error searching documents: {exc}"
 
     return search_documents

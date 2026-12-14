@@ -19,7 +19,7 @@ This guide summarizes the key differences when porting a Streamlit RAG app to Re
 | `st.file_uploader` returns `UploadedFile` objects | `rx.upload` + `rx.UploadFile` |
 | Files can be stored in `st.session_state` directly | File bytes are NOT serializable — do not store in `rx.State` |
 
-**Fix**: Store uploaded bytes in a module-level buffer keyed by `session_id`, or pass them directly as arguments to event handlers.
+**Fix**: Store uploaded bytes in the session registry entry (`uploads` key, scoped by `session_id`), or pass base64-encoded bytes as JSON-safe Celery task arguments. Never use module-level buffers keyed only by document ID.
 
 ## Concurrency
 

@@ -1,6 +1,7 @@
 import reflex as rx
-from ..core.session_registry import get_registry
+
 from ..core.logging_config import logger
+from ..core.session_registry import get_registry
 
 
 class BaseState(rx.State):
@@ -11,17 +12,20 @@ class BaseState(rx.State):
 
     @rx.event
     def on_load(self):
-        """Initialize session on first page load."""
-        if not self.session_id:
-            registry = get_registry()
+        """Initialize session on page load and start the polling background task once."""
+        registry = get_registry()
+        registry.purge_expired()
+
+        if not self.session_id or not registry.contains(self.session_id):
             self.session_id = registry.create_session()
             self.app_initialized = True
             logger.info("session_initialized", session_id=self.session_id)
         else:
-            logger.info("session_already_exists", session_id=self.session_id)
+            registry.touch(self.session_id)
+            self.app_initialized = True
 
-        # Start polling for Celery task updates
-        from .upload_state import UploadState
-        return UploadState.poll_document_tasks
+        if not registry.get_value(self.session_id, "polling", False):
+            registry.set_value(self.session_id, "polling", True)
+            from .upload_state import UploadState
 
-
+            return UploadState.poll_document_tasks

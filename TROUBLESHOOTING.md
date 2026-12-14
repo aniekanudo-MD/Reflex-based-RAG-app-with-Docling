@@ -1,37 +1,51 @@
 # Troubleshooting
 
-## Common Errors
+## Common issues
 
-### `TypeError: bad operand type for unary ~: 'list'`
-**Cause**: Bitwise `~` used on a list in a component prop.
-**Fix**: Replace `~State.my_list` with `State.my_list.length() == 0`.
+### `GOOGLE_API_KEY is not configured`
+Add `GOOGLE_API_KEY` to `.env` and restart the Celery worker and Reflex app.
 
-### `TypeError: unsupported operand type(s) for &: 'list' and 'int'`
-**Cause**: Bitwise `&` between a list and an integer in a component prop.
-**Fix**: Use `rx.cond` with explicit boolean conditions.
+### Document error "No text content extracted from document"
+The PDF/DOCX/PPTX/HTML may be scanned images without OCR text, corrupted, or
+unsupported. Check `logs/app.log` and `logs/celery.log` for the detailed error.
 
-### `PicklingError` or `TypeError` during state sync
-**Cause**: A non-serializable object (Docling Document, PIL Image, Chroma instance) was stored in `rx.State`.
-**Fix**: Move the object to `core/session_registry.py`. Only store plain dicts/lists in state.
+### Document stuck in Queued/Processing
+Check that the Celery worker is running on the `rag_tasks` queue:
+`ps aux | grep celery` and `tail -f logs/celery.log`. Restart with `bash start.sh`.
 
-### Background task sees empty upload data
-**Cause**: Data was stored in a private `_variable` and accessed from `@rx.event(background=True)`.
-**Fix**: Use public state variables or a module-level/session-scoped store.
+### Embedding 429 / quota error
+Google free-tier quota is limited. Wait for quota reset, reduce document count,
+or configure a paid key / tune `EMBEDDING_RPM_LIMIT`.
 
-### Agent responds with "Please upload and process documents first"
-**Cause**: The agent was not created, or the session registry does not have an entry for the current `session_id`.
-**Fix**: Ensure `BaseState.on_load` ran and generated a `session_id`. Check that vectorization completed successfully.
+### Celery result corruption
+Tasks always return plain dicts and never store raw exceptions. If old malformed
+metadata exists from a previous version, run with opt-in cleanup:
+`RAG_PURGE_TASK_META=1 bash start.sh`.
 
-### Cross-user data contamination
-**Cause**: Global singletons for vectorstore/agent were used without session isolation.
-**Fix**: Use `session_registry` keyed by `session_id`.
+### State sync / pickling errors
+Never store Docling documents, PIL images, Chroma instances, or agents in
+`rx.State`. Keep them in `core/session_registry.py` and store plain dicts/lists
+in state. Images are served from the asset endpoint.
 
-### Chroma `OperationalError: database is locked`
-**Cause**: Multiple async tasks accessed the same in-memory Chroma/SQLite instance concurrently.
-**Fix**: Each session must have its own Chroma instance. Do not share instances across sessions.
+### Cross-session data contamination
+`session_id` must come from `BaseState`. All backend objects are session-scoped
+and vector-store collection names include session context.
 
-## Performance Tips
+### XSS in document content
+Document text/captions/table cells are rendered as structured data through
+Reflex text/table components, never injected as raw HTML. Do not reintroduce
+`rx.html()` with document content.
 
-- **PDF Batching**: Large PDFs are automatically batched in 50-page chunks to manage memory.
-- **CPU PyTorch**: The project pins CPU-only PyTorch wheels to avoid GPU bloat.
-- **Session Cleanup**: Call `Clear All` to free memory, or wait for the tab to close.
+### Reflex polling in Codespaces
+`start.sh` conditionally applies `patch_reflex_event.py` when `CODESPACE_NAME`
+is set. Set `RAG_DISABLE_POLLING_PATCH=1` to opt out.
+
+## Performance notes
+
+- PDFs are parsed in 50-page batches to bound memory.
+- Embedding calls are batched (up to 100 texts) and paced; they run off the
+  event loop so the UI remains responsive.
+- Chat updates are throttled while streaming instead of forcing a state sync
+  per token.
+- Extracted images live in a TTL-bounded asset store and are not embedded in
+  state.

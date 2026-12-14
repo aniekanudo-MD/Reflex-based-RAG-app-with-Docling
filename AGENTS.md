@@ -17,9 +17,10 @@ The project is strictly split into three layers:
 ### Multi-User Isolation
 
 - Each browser session gets a unique `session_id` (UUID) stored in `BaseState`.
-- `core/session_registry.py` maintains a lightweight `dict` mapping `session_id` -> `{vectorstore, agent, docling_raw_docs}`.
-- When a session clears its data or the tab closes, the registry entry is dropped.
-- This prevents cross-user contamination and avoids global singletons.
+- `core/session_registry.py` is a thread-safe (`RLock`) registry with TTL expiry and per-session entries holding `{uploads, vectorstore, vector_store_manager, agent, doc_structures, ...}`.
+- Clearing a session deletes its Chroma collection and data. Inactive sessions expire via `SESSION_TTL_SECONDS`; `BaseState.on_load` purges expired sessions.
+- Upload buffers are stored inside the session entry (never module-level globals) and vector-store collection names are unique per session (`rag_<safe_session>_<uuid>`).
+- Extracted image assets live in a separate TTL/size-bounded in-memory asset store and are served via `/api/assets/{asset_id}`.
 
 ### Background Processing (Celery + Redis)
 
@@ -32,7 +33,9 @@ CPU-bound Docling parsing runs in **Celery worker processes** to prevent blockin
 - **Rate limiting**: `task_default_rate_limit="2/m"` (max 2 tasks per minute globally)
 - **Task timeouts**: Hard limit 10 min, soft limit 8 min
 - **Result backend**: Redis with 1-hour expiry, JSON serialization
-- **Unified launcher**: `start.sh` handles Redis + Celery + Reflex startup
+- **Dedicated queue**: `CELERY_QUEUE` (default `rag_tasks`); tasks accept base64-encoded JSON payloads (bare bytes are not JSON serializable)
+- **Task contract**: tasks return plain `{"success": bool, ...}` dicts; failures are returned, never raised as raw exceptions or stored via manual FAILURE state
+- **Unified launcher**: `start.sh` handles Redis + Celery + Reflex startup; destructive Redis cleanup is opt-in only (`RAG_PURGE_TASK_META=1`, `RAG_PURGE_QUEUE=1`)
 
 ### Embedding Strategy
 
@@ -43,6 +46,9 @@ Due to a confirmed bug in `langchain-google-genai` (Issue #1704), `embed_documen
 - Batches up to 100 texts per call (Google's limit)
 - Retries on 429 errors with exponential backoff (1s, 2s, 4s, 8s, 16s)
 - Never silently skips chunks — raises on persistent failure
+- Provides `aembed_documents` / `aembed_query` (via `asyncio.to_thread`) so rate-limit sleeps and network I/O never block the Reflex event loop
+- Parsing/chunking happens in Celery; embedding + Chroma indexing happens in the backend off-loop, with document status `indexing` until completion
+- Chunk IDs are deterministic and document-scoped (`"{doc_id}:{index}"`); re-adding a document deletes its old chunks first
 
 **Future**: When PR #1708 is merged into `langchain-google-genai`, we can revert to the LangChain wrapper.
 
@@ -76,9 +82,29 @@ Due to a confirmed bug in `langchain-google-genai` (Issue #1704), `embed_documen
 
 **Rule**: Chroma's in-memory SQLite backend is NOT thread-safe for concurrent writes/reads from different asyncio tasks.
 
-**Fix**: All Chroma creation and search operations originating from different sessions should be protected if sharing a process. In this architecture, each session gets its own in-memory Chroma instance stored in the registry, so there is no cross-session SQLite contention.
+**Fix**: Each session gets its own Chroma collection with a unique collection name; registry access is guarded by `RLock`; blocking Redis/Celery/embedding/vector calls run via `asyncio.to_thread` from async state events.
 
-### 5. Use Structured Logging (Not print())
+### 5. Never Render Raw Document Content as HTML
+
+**Rule**: Do not build HTML strings from document text/captions/table cells or render them with `rx.html`. Untrusted document content must be rendered as structured data through Reflex components (text/table cells), which escape content automatically.
+
+### 6. Treat Uploads as Untrusted
+
+**Rule**: Validate extension allow-list, magic signature, size limits, per-session file count, and sanitize filenames (`core/validation.py`) before storing/processing. Prompt-injecting document text must be treated as untrusted data by the agent system prompt.
+
+### 7. Never Store Base64 Images in Synced State
+
+**Rule**: Extracted images go into `core/assets.py` (TTL/size bounded) and state stores only asset IDs/URLs; the backend serves bytes via `/api/assets/{asset_id}`.
+
+### 8. Async State Must Not Block
+
+**Rule**: No synchronous Redis, Celery, embedding, or network calls inside `async def` state events/background tasks without `asyncio.to_thread`. Polling uses idle backoff (1s active / 4s idle) and throttled stream updates (≥50ms).
+
+### 9. Typed State Models
+
+**Rule**: Reflex 0.9 requires typed state collections for `rx.foreach`. State lists/dicts use Pydantic models (`DocumentItem`, `ChatMessage`, `HierarchyItem`, `TableItem`, `PictureItem`, etc.) rather than `list[dict[str, Any]]`.
+
+### 10. Use Structured Logging (Not print())
 
 **Rule**: All modules must use `structlog` via `from .logging_config import logger`. Never use `print()` for logging.
 
@@ -93,7 +119,7 @@ logger.warning("rate_limit_hit", attempt=attempt, wait_seconds=wait)
 logger.error("task_failed", error=str(e), doc_id=doc_id)
 ```
 
-### 6. Celery Task Result Serialization
+### 11. Celery Task Result Serialization
 
 **Rule**: Never call `self.update_state(state="FAILURE", meta={...})` manually in Celery tasks, and never call `self.retry()` with complex exception objects (e.g., Pydantic `ValidationError`).
 
@@ -199,12 +225,22 @@ patch_reflex_event.py        # Polling transport patch for Codespaces
 
 ## Testing Strategy
 
-Manual end-to-end test required after every significant change:
-1. Upload a PDF (or DOCX/PPTX/HTML).
-2. Verify processing completes.
-3. Ask a question; verify streaming and citations.
-4. Check Document Analysis tabs.
+Automated suite (TDD; run before and after changes):
+
+```bash
+uv run pytest -q
+uv run ruff check .
+```
+
+Coverage includes config validation, upload validation/security, session registry isolation/TTL, deterministic vector-store IDs and per-session collections, structured (non-HTML) structure serialization, asset store limits, citations, task JSON contracts, indexing/agent reuse, and the full core lifecycle (parse → index → search → delete → clear).
+
+Manual end-to-end smoke after significant changes:
+1. Upload a PDF (or DOCX/PPTX/HTML); verify validation/staging.
+2. Process; verify status only becomes completed after indexing.
+3. Ask a question; verify streaming, stop button, and citation badges.
+4. Check Document Analysis tabs; images load from asset endpoint.
 5. Open incognito window; verify isolation.
+6. Delete/clear; verify chunks/structures are removed.
 
 ## Lessons Learned
 

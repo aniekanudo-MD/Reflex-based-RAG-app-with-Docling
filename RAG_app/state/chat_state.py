@@ -1,20 +1,44 @@
-import reflex as rx
-import asyncio
-import uuid
-from typing import List, Dict
+"""State management for the chat interface."""
+from __future__ import annotations
 
-from ..core.session_registry import get_registry
+import time
+import uuid
+
+import reflex as rx
+from langchain_core.messages import HumanMessage
+from pydantic import BaseModel
+
+from ..core.chat_helpers import extract_message_text
+from ..core.citations import extract_citations
 from ..core.logging_config import logger
+from ..core.session_registry import get_registry
 from .base_state import BaseState
 
 
-class ChatState(BaseState):
-    """State management for chat interface."""
+class Citation(BaseModel):
+    filename: str = ""
+    page: int = 0
+    label: str = ""
 
-    chat_history: List[Dict[str, str]] = []
+
+class ChatMessage(BaseModel):
+    role: str = ""
+    content: str = ""
+    citations: list[Citation] = []
+
+
+class ChatState(BaseState):
+    """Session-scoped chat history and streaming state."""
+
+    chat_history: list[ChatMessage] = []
     current_question: str = ""
     is_streaming: bool = False
     thread_id: str = "main_conversation"
+    cancel_requested: bool = False
+
+    def _ensure_session(self) -> None:
+        if not self.session_id:
+            self.session_id = get_registry().create_session()
 
     @rx.event
     def set_question(self, value: str):
@@ -22,83 +46,140 @@ class ChatState(BaseState):
 
     @rx.event
     def handle_key_down(self, key: str):
-        if key == "Enter":
+        if key == "Enter" and not self.is_streaming:
             return ChatState.process_question
 
     @rx.event
+    def cancel_streaming(self):
+        self._ensure_session()
+        self.cancel_requested = True
+        get_registry().set_value(self.session_id, "chat_cancel", True)
+
+    @rx.event
     def clear_history(self):
-        logger.info("chat_clear_history", session_id=self.session_id, old_thread=self.thread_id)
+        self._ensure_session()
+        logger.info(
+            "chat_clear_history",
+            session_id=self.session_id,
+            old_thread=self.thread_id,
+        )
         self.chat_history = []
-        # Rotate thread_id to wipe conversation memory for this session only
         self.thread_id = str(uuid.uuid4())
+
+    def _set_last_message(
+        self,
+        content: str,
+        citations: list[Citation] | None = None,
+    ) -> None:
+        history = [
+            ChatMessage(role=m.role, content=m.content, citations=list(m.citations))
+            for m in self.chat_history
+        ]
+        if not history:
+            return
+        history[-1].content = content
+        if citations is not None:
+            history[-1].citations = citations
+        self.chat_history = history
 
     @rx.event(background=True)
     async def process_question(self):
-        logger.info("process_question_called", session_id=self.session_id, question=self.current_question[:50])
+        self._ensure_session()
+        logger.info(
+            "process_question_called",
+            session_id=self.session_id,
+            question_length=len(self.current_question),
+        )
 
         async with self:
-            if not self.current_question.strip():
+            if self.is_streaming:
+                return
+            question_text = self.current_question.strip()
+            if not question_text:
                 logger.warning("process_question_empty", session_id=self.session_id)
                 return
-            question_text = self.current_question
             self.current_question = ""
             self.is_streaming = True
-            self.chat_history.append({"role": "user", "content": question_text})
-            self.chat_history.append({"role": "assistant", "content": ""})
-            logger.info("chat_message_added", session_id=self.session_id, question=question_text[:50])
+            self.cancel_requested = False
+            get_registry().set_value(self.session_id, "chat_cancel", False)
+            self.chat_history = [
+                *self.chat_history,
+                ChatMessage(role="user", content=question_text, citations=[]),
+                ChatMessage(role="assistant", content="", citations=[]),
+            ]
 
         registry = get_registry()
-        entry = registry.get(self.session_id)
-        agent = entry.get("agent")
-
-        if not agent:
+        agent = registry.get_value(self.session_id, "agent")
+        if agent is None:
             async with self:
-                self.chat_history[-1]["content"] = "⚠️ Please upload and process documents first before asking questions."
+                self._set_last_message(
+                    "⚠️ Please upload and process documents first before asking questions."
+                )
                 self.is_streaming = False
             logger.warning("chat_no_agent", session_id=self.session_id)
             return
 
         config = {"configurable": {"thread_id": self.thread_id}}
         accumulated = ""
+        last_flush = time.monotonic()
+        cancelled = False
 
         try:
-            from langchain_core.messages import HumanMessage
-
-            logger.info("agent_stream_start", session_id=self.session_id, thread_id=self.thread_id)
+            logger.info(
+                "agent_stream_start",
+                session_id=self.session_id,
+                thread_id=self.thread_id,
+            )
             async for msg, metadata in agent.astream(
                 {"messages": [HumanMessage(content=question_text)]},
                 config=config,
-                stream_mode="messages"
+                stream_mode="messages",
             ):
-                langgraph_node = metadata.get("langgraph_node", "")
-                if "tools" in langgraph_node.lower() or "tool" in langgraph_node.lower():
+                if registry.get_value(self.session_id, "chat_cancel", False):
+                    cancelled = True
+                    break
+                langgraph_node = str(metadata.get("langgraph_node", "")).lower()
+                if "tool" in langgraph_node:
                     continue
+                if "agent" not in langgraph_node or not hasattr(msg, "content"):
+                    continue
+                content = extract_message_text(msg.content)
+                if not content:
+                    continue
+                accumulated += content
+                now = time.monotonic()
+                if now - last_flush >= 0.05:
+                    async with self:
+                        self._set_last_message(accumulated)
+                    last_flush = now
 
-                if "agent" in langgraph_node.lower() and hasattr(msg, "content"):
-                    raw_content = msg.content
-                    content = ""
-                    if isinstance(raw_content, list):
-                        for part in raw_content:
-                            if isinstance(part, dict) and "text" in part:
-                                content += part["text"]
-                            elif isinstance(part, str):
-                                content += part
-                    else:
-                        content = str(raw_content)
-
-                    if content:
-                        accumulated += content
-                        async with self:
-                            self.chat_history[-1]["content"] = accumulated
-                        await asyncio.sleep(0.02)
-
-            logger.info("agent_stream_complete", session_id=self.session_id, response_length=len(accumulated))
-
-        except Exception as e:
-            logger.error("chat_error", error=str(e), session_id=self.session_id, exc_info=True)
+            if cancelled:
+                accumulated = accumulated or "Generation stopped."
+                logger.info("agent_stream_cancelled", session_id=self.session_id)
+            elif not accumulated:
+                accumulated = "No response was generated. Please try again."
+            citations = [
+                Citation(**item) for item in extract_citations(accumulated)
+            ]
             async with self:
-                self.chat_history[-1]["content"] = f"❌ Error: {str(e)}"
-
+                self._set_last_message(accumulated, citations)
+            logger.info(
+                "agent_stream_complete",
+                session_id=self.session_id,
+                response_length=len(accumulated),
+                citation_count=len(citations),
+            )
+        except Exception as exc:
+            logger.error(
+                "chat_error",
+                error=str(exc),
+                session_id=self.session_id,
+                exc_info=True,
+            )
+            async with self:
+                self._set_last_message(f"❌ Error: {exc}")
         finally:
+            registry.set_value(self.session_id, "chat_cancel", False)
             async with self:
                 self.is_streaming = False
+                self.cancel_requested = False

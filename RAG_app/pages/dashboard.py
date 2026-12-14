@@ -1,72 +1,63 @@
-"""
-Dashboard page - Main RAG interface.
-"""
+"""Dashboard page: main RAG interface."""
+from __future__ import annotations
+
 import reflex as rx
-from ..components.layout import layout
+
 from ..components.chat import chat_interface
+from ..components.layout import layout
 from ..components.structure import structure_view
-from ..state.base_state import BaseState
 from ..state.structure_state import StructureState
 
 
 def index() -> rx.Component:
-    """Main dashboard view"""
     return layout(
         rx.vstack(
-            # ─── Tabs ───
             rx.tabs.root(
                 rx.tabs.list(
                     rx.tabs.trigger(
-                        rx.hstack(rx.icon("message-square"), rx.text("Chat"), spacing="2"),
+                        rx.hstack(rx.icon("message-square", size=16), rx.text("Chat", size="2"), spacing="2"),
                         value="chat",
                     ),
                     rx.tabs.trigger(
-                        rx.hstack(rx.icon("bar-chart-3"), rx.text("Analysis"), spacing="2"),
+                        rx.hstack(rx.icon("bar-chart-3", size=16), rx.text("Analysis", size="2"), spacing="2"),
                         value="structure",
+                        on_click=StructureState.load_available_documents,
                     ),
                     justify="center",
-                    background=rx.color_mode_cond(
-                        light=rx.color("slate", 3),
-                        dark=rx.color("slate", 3),
-                    ),
-                    border_radius="full",
-                    padding="0.25em",
+                    width="100%",
                 ),
-
-                # Chat tab
                 rx.tabs.content(
                     rx.box(
                         chat_interface(),
                         height="calc(100dvh - 120px)",
-                        min_height="400px",
+                        min_height="420px",
+                        width="100%",
                     ),
                     value="chat",
+                    width="100%",
                     height="100%",
-                    min_height="0",
                 ),
-
-                # Structure tab
                 rx.tabs.content(
                     rx.box(
                         structure_view(),
                         on_mount=StructureState.load_available_documents,
                         height="calc(100dvh - 120px)",
-                        min_height="400px",
+                        min_height="420px",
                         overflow_y="auto",
+                        padding_right="0.25em",
+                        width="100%",
                     ),
                     value="structure",
+                    width="100%",
                     height="100%",
-                    min_height="0",
                 ),
-
                 default_value="chat",
                 width="100%",
                 flex="1",
                 min_height="0",
             ),
-
             width="100%",
-            max_width="1200px",
+            max_width="1280px",
             margin_x="auto",
             height="100%",
             spacing="0",

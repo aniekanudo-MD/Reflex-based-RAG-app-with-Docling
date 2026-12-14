@@ -1,97 +1,145 @@
-"""
-Vector store management for document storage and retrieval.
-Synchronous; the caller (Reflex background task) is responsible for threading.
+"""Vector store management with deterministic IDs and session isolation."""
+from __future__ import annotations
 
-Uses GeminiEmbedder (google-genai SDK) to bypass the langchain-google-genai
-batch embedding bug (Issue #1704).
-"""
-from typing import List
+import re
+import uuid
+from typing import Any
+
+from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_chroma import Chroma
 
 from .embeddings import GeminiEmbedder
 from .logging_config import logger
 
+_SAFE_COLLECTION_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def build_chunk_id(doc_id: str, index: int) -> str:
+    return f"{doc_id}:{index}"
+
+
+def sanitize_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Convert metadata into Chroma-safe primitive values."""
+    result: dict[str, Any] = {}
+    for key, value in (metadata or {}).items():
+        if value is None:
+            continue
+        if isinstance(value, (str, int, float, bool)):
+            result[str(key)] = value
+        else:
+            result[str(key)] = str(value)
+    return result
+
 
 class VectorStoreManager:
-    """Manages document chunking, embedding, and vector storage."""
+    """Chunking, embedding, and vector-store operations."""
 
-    def __init__(self):
-        self.embedder = GeminiEmbedder()
+    def __init__(self, embedder: Any | None = None) -> None:
+        self._embedder = embedder
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=1000,
             chunk_overlap=100,
             length_function=len,
         )
 
-    def chunk_documents(self, documents: List[Document]) -> List[Document]:
+    @property
+    def embedder(self) -> Any:
+        # Lazily create the Gemini client so chunking/parsing never requires
+        # API credentials (e.g. inside the parsing Celery worker).
+        if self._embedder is None:
+            self._embedder = GeminiEmbedder()
+        return self._embedder
+
+    def chunk_documents(self, documents: list[Document]) -> list[Document]:
         logger.info("chunking_documents", document_count=len(documents))
         chunks = self.text_splitter.split_documents(documents)
-        # Filter out empty/whitespace-only chunks to prevent embedding length mismatch
         chunks = [c for c in chunks if c.page_content and c.page_content.strip()]
         logger.info("chunks_created", chunk_count=len(chunks))
         return chunks
 
-    def create_vectorstore(self, chunks: List[Document]) -> Chroma:
-        logger.info("creating_vectorstore", chunk_count=len(chunks))
+    def _collection_name(self, session_id: str | None) -> str:
+        safe = _SAFE_COLLECTION_RE.sub("_", session_id or "default")[:40]
+        return f"rag_{safe}_{uuid.uuid4().hex[:8]}"
 
-        texts = [c.page_content for c in chunks]
-        metadatas = [c.metadata for c in chunks]
-        ids = [str(i) for i in range(len(chunks))]
-
-        embeddings = self.embedder.embed_documents(texts)
-
-        # Create empty Chroma instance.
-        # We pass a lightweight embed_query wrapper so similarity_search works
-        # for query embedding later.
+    def create_vectorstore(self, chunks: list[Document], session_id: str | None = None) -> Chroma:
+        logger.info("creating_vectorstore", chunk_count=len(chunks), session_id=session_id)
         vectorstore = Chroma(
+            collection_name=self._collection_name(session_id),
             embedding_function=self.embedder,
-            collection_name="documents"
         )
-
-        # Upsert pre-computed embeddings directly into the underlying collection
-        vectorstore._collection.upsert(
-            embeddings=embeddings,
-            documents=texts,
-            metadatas=metadatas,
-            ids=ids
-        )
-
-        logger.info("vectorstore_created", chunk_count=len(embeddings))
+        if chunks:
+            self.add_documents(vectorstore, chunks)
+        logger.info("vectorstore_created", chunk_count=len(chunks))
         return vectorstore
 
-    def add_documents(self, vectorstore: Chroma, chunks: List[Document]) -> None:
-        """Incrementally add new chunks to an existing vector store."""
+    def add_documents(self, vectorstore: Chroma, chunks: list[Document]) -> None:
+        """Idempotently add/replace chunks using deterministic doc-scoped IDs."""
         if not chunks:
             return
 
-        texts = [c.page_content for c in chunks]
-        metadatas = [c.metadata for c in chunks]
+        # Group IDs per document so IDs never collide across documents.
+        doc_ids: list[str] = []
+        ids: list[str] = []
+        counters: dict[str, int] = {}
+        texts: list[str] = []
+        metadatas: list[dict[str, Any]] = []
 
-        # Get max existing ID to avoid collisions
+        for chunk in chunks:
+            metadata = dict(chunk.metadata or {})
+            doc_id = str(metadata.get("doc_id") or metadata.get("filename") or "document")
+            metadata["doc_id"] = doc_id
+            index = counters.get(doc_id, 0)
+            counters[doc_id] = index + 1
+            if doc_id not in doc_ids:
+                doc_ids.append(doc_id)
+            ids.append(build_chunk_id(doc_id, index))
+            texts.append(chunk.page_content)
+            metadatas.append(sanitize_metadata(metadata))
+
+        # Replacing a document must not leave stale chunks behind.
+        for doc_id in doc_ids:
+            self.delete_document(vectorstore, doc_id)
+
+        vectorstore.add_texts(texts=texts, metadatas=metadatas, ids=ids)
+        logger.info("vectorstore_documents_added", chunk_count=len(ids))
+
+    def delete_document(self, vectorstore: Chroma, doc_id: str) -> int:
+        """Delete all chunks belonging to ``doc_id`` using public APIs when possible."""
+        deleted = 0
         try:
-            existing = vectorstore._collection.get(limit=1)
-            start_id = len(existing.get("ids", []))
-        except Exception:
-            start_id = 0
+            existing = vectorstore.get(where={"doc_id": doc_id})
+            existing_ids = existing.get("ids") or []
+            if existing_ids:
+                vectorstore.delete(ids=existing_ids)
+                deleted = len(existing_ids)
+            return deleted
+        except AttributeError:
+            pass
+        except Exception as exc:
+            logger.warning("vectorstore_get_failed", doc_id=doc_id, error=str(exc))
+            return 0
 
-        ids = [str(start_id + i) for i in range(len(chunks))]
-
-        embeddings = self.embedder.embed_documents(texts)
-
-        vectorstore._collection.upsert(
-            embeddings=embeddings,
-            documents=texts,
-            metadatas=metadatas,
-            ids=ids
-        )
-        logger.info("vectorstore_documents_added", chunk_count=len(embeddings))
-
-    def search_similar(self, vectorstore: Chroma, query: str, k: int = 8) -> List[Document]:
+        # Compatibility fallback for older LangChain Chroma wrappers.
         try:
-            results = vectorstore.similarity_search(query, k=k)
-            return results
-        except Exception as e:
-            logger.error("vectorstore_search_error", error=str(e))
+            collection = getattr(vectorstore, "_collection", None)
+            if collection is not None:
+                collection.delete(where={"doc_id": doc_id})
+        except Exception as exc:
+            logger.warning("vectorstore_delete_failed", doc_id=doc_id, error=str(exc))
+        return deleted
+
+    def search_similar(
+        self,
+        vectorstore: Chroma,
+        query: str,
+        k: int = 8,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[Document]:
+        try:
+            if metadata_filter:
+                return vectorstore.similarity_search(query, k=k, filter=metadata_filter)
+            return vectorstore.similarity_search(query, k=k)
+        except Exception as exc:
+            logger.error("vectorstore_search_error", error=str(exc))
             return []
