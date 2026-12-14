@@ -1,7 +1,7 @@
 # Rework Plan — Reflex RAG App with Docling
 
 **Branch:** `rework/principal-engineer`
-**Status:** In progress
+**Status:** Implemented; independent evaluation/remediation in progress
 **Owner:** Principal engineer review + rework
 **Target:** Independent evaluation score **≥ 9.5 / 10**, zero open Critical/High findings, all verification from a clean environment.
 
@@ -219,3 +219,31 @@ uv run python -m compileall RAG_app
 | Subjective UI rating | Use design critic threads + concrete accessibility/responsive/state requirements |
 | Evaluator disagreement | Pre-agreed rubric; remediation loop with evidence |
 | Regression during refactor | TDD, vertical slices, full suite after each slice |
+
+---
+
+## 9. Implementation status (commit e59102e)
+
+**Verification run:**
+
+```text
+.venv/bin/pytest        63 passed
+.venv/bin/ruff check .  All checks passed
+.venv/bin/reflex compile  Success
+```
+
+**Completed in this rework:**
+- Core/state/UI layering, typed Pydantic state models, deterministic chunk IDs, exact deletes, per-session collections and vector-store lock.
+- Session registry with TTL, generation guards, active-work protection, per-session uploads and cleanup.
+- Cross-process Redis-backed image asset store (with in-memory fallback) and hardened `/api/assets/{id}` endpoint.
+- Secure structured rendering (no raw HTML in Analysis or chat markdown), prompt-injection boundary, upload validation (size, magic, OOXML structure, HTML `file://` rejection), filename sanitization and budgets.
+- Async Celery/Chroma/embedding calls via `asyncio.to_thread`; generation-token self-limiting poll loop; broker-failure threshold and stale-task timeout; health endpoint.
+- Partial PDF failures now fail loudly; document stats count only completed docs; real Docling captions receive `doc`.
+- UI: auto-scroll, accessible icon labels/live regions/progress labels, skip link, reduced motion, table captions, responsive layout/mobile ordering, real CSS classes.
+- Docs/config corrected; destructive Redis cleanup opt-in; single version; async state tests, security regressions, cross-process asset test, Task JSON contract tests, lifecycle tests.
+
+**Explicitly deferred / still open for a future iteration:**
+- CI workflow and Playwright E2E suite (local compile/state tests exist; Playwright is not available in this sandbox).
+- Full server-side disconnect hook for immediate session cleanup (TTL + active-work protection currently prevent in-flight purges; idle sessions expire after `SESSION_TTL_SECONDS`).
+- Redis-side aggregate asset budget (in-memory store enforces total budget; Redis path enforces per-asset + TTL).
+- Correlation-ID binding across every structured log line (structlog contextvars is configured but not wired into every event).
