@@ -315,3 +315,11 @@ async def test_chat_cancel_works_before_first_token(registry):
     await asyncio.wait_for(ChatState.process_question.fn(state), timeout=2.0)
     assert state.is_streaming is False
     assert "Generation stopped" in state.chat_history[-1].content
+
+
+async def test_process_all_returns_none_when_nothing_uploaded(registry):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="completed")
+    ]
+    assert await UploadState.process_all_documents.fn(state) is None

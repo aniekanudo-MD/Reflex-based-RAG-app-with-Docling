@@ -92,6 +92,7 @@ class UploadState(BaseState):
     documents: list[DocumentItem] = []
     document_stats: DocumentStats = DocumentStats()
     broker_degraded: bool = False
+    confirm_clear: bool = False
 
     @rx.var
     def is_processing_any(self) -> bool:
@@ -104,10 +105,6 @@ class UploadState(BaseState):
     @rx.var
     def has_completed_documents(self) -> bool:
         return any(d.status == "completed" for d in self.documents)
-
-    def _ensure_session(self) -> None:
-        if not self.session_id:
-            self.session_id = get_registry().create_session()
 
     def _get_uploads(self) -> dict[str, bytes]:
         return dict(get_registry().get_value(self.session_id, "uploads", {}) or {})
@@ -629,12 +626,23 @@ class UploadState(BaseState):
 
     @rx.event
     async def process_all_documents(self):
+        uploaded_ids = [d.doc_id for d in self.documents if d.status == "uploaded"]
+        if not uploaded_ids:
+            return None
         poll_event = None
-        for doc_id in [d.doc_id for d in self.documents if d.status == "uploaded"]:
+        for doc_id in uploaded_ids:
             event = await self.process_document(doc_id)
             if event is not None:
                 poll_event = event
-        return poll_event or self._arm_polling()
+        return poll_event
+
+    @rx.event
+    def request_clear_all(self):
+        self.confirm_clear = True
+
+    @rx.event
+    def cancel_clear_all(self):
+        self.confirm_clear = False
 
     @rx.event
     async def clear_all_documents(self):
@@ -651,6 +659,7 @@ class UploadState(BaseState):
                     logger.warning("revoke_failed", doc_id=doc.doc_id, error=str(exc))
 
         registry.clear(self.session_id)
+        self.confirm_clear = False
         self.broker_degraded = False
         self.documents = []
         self.document_stats = DocumentStats(**update_document_stats([]))

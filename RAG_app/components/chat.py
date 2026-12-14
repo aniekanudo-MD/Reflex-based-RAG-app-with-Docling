@@ -169,6 +169,7 @@ def chat_interface() -> rx.Component:
                     value=ChatState.current_question,
                     on_change=ChatState.set_question,
                     on_key_down=ChatState.handle_key_down,
+                    disabled=ChatState.is_streaming,
                     size="3",
                     custom_attrs={"aria-label": "Ask about your documents"},
                     border_radius="full",

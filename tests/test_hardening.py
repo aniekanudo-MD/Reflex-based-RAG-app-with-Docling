@@ -158,3 +158,18 @@ def test_stats_ignore_non_completed_documents():
     stats = update_document_stats(docs)
     assert stats["total_pages"] == 3
     assert stats["vector_count"] == 4
+
+
+def test_signed_asset_urls_expire_and_reject_tampering():
+    from RAG_app.core.assets import sign_asset_query, verify_asset_signature
+
+    query = sign_asset_query("asset123", ttl_seconds=60, secret="test-secret", now=1000.0)
+    params = dict(part.split("=", 1) for part in query.split("&"))
+    expires = params["expires"]
+    signature = params["signature"]
+
+    assert verify_asset_signature("asset123", expires, signature, secret="test-secret", now=1010.0)
+    assert not verify_asset_signature("asset123", expires, signature, secret="test-secret", now=2000.0)
+    assert not verify_asset_signature("other", expires, signature, secret="test-secret", now=1010.0)
+    assert not verify_asset_signature("asset123", expires, "bad", secret="test-secret", now=1010.0)
+    assert not verify_asset_signature("asset123", None, None, secret="test-secret", now=1010.0)

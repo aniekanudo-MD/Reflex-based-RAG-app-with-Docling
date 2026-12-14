@@ -11,7 +11,7 @@ load_dotenv()
 
 import reflex as rx  # noqa: E402
 
-from .core.assets import get_asset_store  # noqa: E402
+from .core.assets import get_asset_store, verify_asset_signature  # noqa: E402
 from .core.config import get_settings  # noqa: E402
 from .core.logging_config import get_logger  # noqa: E402
 from .pages import dashboard  # noqa: E402
@@ -24,8 +24,12 @@ app = rx.App()
 
 
 async def get_asset(request: Request) -> Response:
-    """Serve an extracted image asset by its unguessable ID."""
+    """Serve an extracted image asset via a short-lived signed capability URL."""
     asset_id = str(request.path_params.get("asset_id", ""))
+    expires = request.query_params.get("expires")
+    signature = request.query_params.get("signature")
+    if not verify_asset_signature(asset_id, expires, signature):
+        return Response(content=b"Invalid or expired asset link", status_code=403)
     try:
         store = await asyncio.to_thread(get_asset_store)
         asset = await asyncio.to_thread(store.get, asset_id)
@@ -78,8 +82,17 @@ async def health(request: Request) -> Response:
     )
 
 
-app._api.add_route("/api/assets/{asset_id}", get_asset, methods=["GET"])
-app._api.add_route("/api/health", health, methods=["GET"])
+# Reflex 0.9 exposes its Starlette application as `_api`; keep route
+# registration localized here so a future supported API can replace it.
+def _add_route(path: str, endpoint, methods: list[str]) -> None:
+    starlette_api = getattr(app, "_api", None)
+    if starlette_api is None:
+        raise RuntimeError("Reflex app Starlette API is unavailable")
+    starlette_api.add_route(path, endpoint, methods=methods)
+
+
+_add_route("/api/assets/{asset_id}", get_asset, ["GET"])
+_add_route("/api/health", health, ["GET"])
 
 app.add_page(
     dashboard.index,

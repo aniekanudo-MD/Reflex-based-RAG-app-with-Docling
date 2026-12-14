@@ -56,6 +56,7 @@ class Settings:
     asset_max_total_bytes: int = 100 * 1024 * 1024
     max_session_upload_bytes: int = 100 * 1024 * 1024
     max_total_upload_bytes: int = 512 * 1024 * 1024
+    asset_signing_secret: str | None = None
     celery_queue: str = "rag_tasks"
 
     def __post_init__(self) -> None:
@@ -120,6 +121,7 @@ class Settings:
             )
             * 1024
             * 1024,
+            asset_signing_secret=values.get("ASSET_SIGNING_SECRET") or None,
             celery_queue=values.get("CELERY_QUEUE", "rag_tasks"),
         )
 

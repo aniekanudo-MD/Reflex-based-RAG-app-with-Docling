@@ -7,7 +7,10 @@ used for tests/local setups without Redis.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -185,6 +188,60 @@ class RedisAssetStore:
         keys = list(self.client.scan_iter(match="rag:asset:*", count=100))
         if keys:
             self.client.delete(*keys)
+
+
+_fallback_signing_secret = secrets.token_hex(32)
+
+
+def get_signing_secret(secret: str | None = None) -> str:
+    if secret:
+        return secret
+    settings = get_settings()
+    if settings.asset_signing_secret:
+        return settings.asset_signing_secret
+    if settings.google_api_key:
+        return hashlib.sha256(
+            f"rag-asset:{settings.google_api_key}".encode()
+        ).hexdigest()
+    return _fallback_signing_secret
+
+
+def sign_asset_query(
+    asset_id: str,
+    ttl_seconds: int = 300,
+    secret: str | None = None,
+    now: float | None = None,
+) -> str:
+    """Return a short-lived HMAC-signed query string for an asset URL."""
+    expires = int((time.time() if now is None else now) + ttl_seconds)
+    key = get_signing_secret(secret)
+    signature = hmac.new(
+        key.encode(), f"{asset_id}:{expires}".encode(), hashlib.sha256
+    ).hexdigest()
+    return f"expires={expires}&signature={signature}"
+
+
+def verify_asset_signature(
+    asset_id: str,
+    expires: str | int | None,
+    signature: str | None,
+    secret: str | None = None,
+    now: float | None = None,
+) -> bool:
+    if not expires or not signature:
+        return False
+    try:
+        expires_int = int(expires)
+    except (TypeError, ValueError):
+        return False
+    current = time.time() if now is None else now
+    if expires_int < int(current):
+        return False
+    key = get_signing_secret(secret)
+    expected = hmac.new(
+        key.encode(), f"{asset_id}:{expires_int}".encode(), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, str(signature))
 
 
 _asset_store: AssetStore | RedisAssetStore | None = None

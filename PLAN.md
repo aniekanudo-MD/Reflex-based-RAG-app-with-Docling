@@ -227,7 +227,7 @@ uv run python -m compileall RAG_app
 **Verification run:**
 
 ```text
-.venv/bin/pytest        67 passed
+.venv/bin/pytest        69 passed
 .venv/bin/ruff check .  All checks passed
 .venv/bin/reflex compile  Success
 ```
@@ -242,8 +242,8 @@ uv run python -m compileall RAG_app
 - UI: auto-scroll, accessible icon labels/live regions/progress labels, skip link, reduced motion, table captions, responsive layout/mobile ordering, real CSS classes.
 - Docs/config corrected; destructive Redis cleanup opt-in; single version; async state tests, security regressions, cross-process asset test, Task JSON contract tests, lifecycle tests.
 
-**Explicitly deferred / still open for a future iteration:**
-- Playwright E2E suite (local compile/state tests exist; Playwright is not available in this sandbox). A GitHub Actions CI workflow now runs compile/lint/tests/Reflex compile.
-- Full server-side disconnect hook for immediate session cleanup (TTL + active-work protection currently prevent in-flight purges; idle sessions expire after `SESSION_TTL_SECONDS`).
+**Explicitly deferred / out of scope:**
+- Browser-level Playwright E2E suite (out of scope for this environment; local compile/state tests and CI cover the logic).
+- Full server-side disconnect hook for immediate session cleanup (TTL + active-work protection prevent in-flight purges; idle sessions expire after `SESSION_TTL_SECONDS`).
 - Redis-side aggregate asset budget (in-memory store enforces total budget; Redis path enforces per-asset + TTL).
-- Correlation-ID binding across every structured log line (structlog contextvars is configured but not wired into every event).
+- Note: asset URLs are now short-lived HMAC-signed capability URLs (5-minute expiry); structlog contextvars bind `session_id` for state events; CI workflow runs compile/lint/tests/Reflex compile.

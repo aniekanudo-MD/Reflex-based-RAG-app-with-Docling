@@ -1,6 +1,6 @@
 import reflex as rx
 
-from ..core.logging_config import get_logger
+from ..core.logging_config import bind_log_context, get_logger
 from ..core.session_registry import get_registry
 
 logger = get_logger(__name__)
@@ -10,6 +10,11 @@ class BaseState(rx.State):
     """Base state with session isolation and shared globals."""
 
     session_id: str = ""
+
+    def _ensure_session(self) -> None:
+        if not self.session_id:
+            self.session_id = get_registry().create_session()
+        bind_log_context(session_id=self.session_id)
 
     @rx.event
     def on_load(self):
@@ -22,6 +27,7 @@ class BaseState(rx.State):
             logger.info("session_initialized", session_id=self.session_id)
         else:
             registry.touch(self.session_id)
+        bind_log_context(session_id=self.session_id)
 
         from .upload_state import UploadState
 

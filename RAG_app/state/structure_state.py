@@ -4,7 +4,8 @@ from __future__ import annotations
 import reflex as rx
 from pydantic import BaseModel
 
-from ..core.logging_config import get_logger
+from ..core.assets import sign_asset_query
+from ..core.logging_config import bind_log_context, get_logger
 from ..core.session_registry import get_registry
 from .base_state import BaseState
 
@@ -90,6 +91,8 @@ class StructureState(BaseState):
 
     @rx.event
     async def load_available_documents(self):
+        self._ensure_session()
+        bind_log_context(session_id=self.session_id)
         logger.info("load_available_documents_called", session_id=self.session_id)
         registry = get_registry()
         doc_structures = registry.get_value(self.session_id, "doc_structures", {}) or {}
@@ -104,12 +107,16 @@ class StructureState(BaseState):
 
     @rx.event
     def select_document(self, filename: str):
+        self._ensure_session()
+        bind_log_context(session_id=self.session_id)
         logger.info("select_document", filename=filename, session_id=self.session_id)
         self.selected_document = filename
         return StructureState.load_document_structure
 
     @rx.event
     async def load_document_structure(self):
+        self._ensure_session()
+        bind_log_context(session_id=self.session_id)
         if not self.selected_document:
             return
         registry = get_registry()
@@ -127,7 +134,9 @@ class StructureState(BaseState):
         for pic in doc_data.get("pictures", []):
             item = dict(pic)
             asset_id = item.get("image_asset_id")
-            item["image_url"] = f"{base_url}{asset_id}" if asset_id else ""
+            item["image_url"] = (
+                f"{base_url}{asset_id}?{sign_asset_query(asset_id)}" if asset_id else ""
+            )
             allowed = PictureItem.model_fields.keys()
             pictures.append(PictureItem(**{k: v for k, v in item.items() if k in allowed}))
 

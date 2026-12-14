@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from ..core.chat_helpers import extract_message_text
 from ..core.citations import extract_citations, filter_citations
-from ..core.logging_config import get_logger
+from ..core.logging_config import bind_log_context, get_logger
 from ..core.session_registry import get_registry
 from .base_state import BaseState
 
@@ -37,10 +37,6 @@ class ChatState(BaseState):
     current_question: str = ""
     is_streaming: bool = False
     thread_id: str = "main_conversation"
-
-    def _ensure_session(self) -> None:
-        if not self.session_id:
-            self.session_id = get_registry().create_session()
 
     @rx.event
     def set_question(self, value: str):
@@ -86,6 +82,7 @@ class ChatState(BaseState):
     @rx.event(background=True)
     async def process_question(self):
         self._ensure_session()
+        bind_log_context(session_id=self.session_id)
         logger.info(
             "process_question_called",
             session_id=self.session_id,

@@ -69,4 +69,13 @@ def get_logger(name: str):
     return structlog.get_logger(name)
 
 
+def bind_log_context(**kwargs) -> None:
+    """Bind correlation fields (e.g. session_id) for all subsequent log lines."""
+    structlog.contextvars.bind_contextvars(**kwargs)
+
+
+def clear_log_context() -> None:
+    structlog.contextvars.clear_contextvars()
+
+
 logger = setup_logging()

@@ -294,15 +294,34 @@ def sidebar() -> rx.Component:
                         size="2",
                         flex="1",
                     ),
-                    rx.button(
-                        rx.hstack(rx.icon("trash-2", size=13), rx.text("Clear All", size="1"), spacing="2"),
-                        on_click=UploadState.clear_all_documents,
-                        variant="soft",
-                        color_scheme="red",
-                        size="2",
+                    rx.cond(
+                        UploadState.confirm_clear,
+                        rx.hstack(
+                            rx.button(
+                                "Confirm",
+                                on_click=UploadState.clear_all_documents,
+                                color_scheme="red",
+                                size="2",
+                            ),
+                            rx.button(
+                                "Cancel",
+                                on_click=UploadState.cancel_clear_all,
+                                variant="ghost",
+                                size="2",
+                            ),
+                            spacing="1",
+                        ),
+                        rx.button(
+                            rx.hstack(rx.icon("trash-2", size=13), rx.text("Clear All", size="1"), spacing="2"),
+                            on_click=UploadState.request_clear_all,
+                            variant="soft",
+                            color_scheme="red",
+                            size="2",
+                        ),
                     ),
                     spacing="2",
                     width="100%",
+                    align="center",
                 ),
             ),
             rx.grid(
