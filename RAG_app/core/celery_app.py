@@ -6,7 +6,9 @@ from celery.signals import worker_ready
 from dotenv import load_dotenv
 
 from .config import get_settings
-from .logging_config import logger
+from .logging_config import get_logger
+
+logger = get_logger(__name__)
 
 load_dotenv()
 

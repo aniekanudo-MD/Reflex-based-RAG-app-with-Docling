@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import reflex as rx
 
+from ..core.config import get_settings
 from ..state.upload_state import UploadState
 
 
@@ -33,8 +34,9 @@ def upload_zone() -> rx.Component:
             "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
             "text/html": [".html", ".htm"],
         },
-        max_files=10,
+        max_files=get_settings().max_files_per_session,
         width="100%",
+        class_name="upload-zone",
         on_drop=UploadState.handle_upload(rx.upload_files(upload_id="upload_files")),
         _hover={
             "border_color": rx.color("orange", 9),

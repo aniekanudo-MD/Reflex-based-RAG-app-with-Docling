@@ -1,6 +1,8 @@
 """Enterprise RAG Application - main entry point."""
 from __future__ import annotations
 
+import asyncio
+
 from dotenv import load_dotenv
 from starlette.requests import Request
 from starlette.responses import Response
@@ -22,7 +24,7 @@ app = rx.App()
 async def get_asset(request: Request) -> Response:
     """Serve an extracted image asset by its unguessable ID."""
     asset_id = str(request.path_params.get("asset_id", ""))
-    asset = get_asset_store().get(asset_id)
+    asset = await asyncio.to_thread(get_asset_store().get, asset_id)
     if asset is None:
         return Response(content=b"Asset not found or expired", status_code=404)
     return Response(

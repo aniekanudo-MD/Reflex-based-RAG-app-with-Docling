@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from ..core.celery_app import celery_app
 from ..core.celery_tasks import process_document_task
 from ..core.config import get_settings
 from ..core.indexing import delete_chunks_for_session, index_chunks_for_session
-from ..core.logging_config import logger
+from ..core.logging_config import get_logger
 from ..core.pipeline import (
     PROCESSING_STATUSES,
     encode_upload,
@@ -23,6 +24,8 @@ from ..core.session_registry import get_registry
 from ..core.validation import UploadValidationError, validate_upload
 from .base_state import BaseState
 from .structure_state import StructureState
+
+logger = get_logger(__name__)
 
 
 class DocumentItem(BaseModel):
@@ -140,6 +143,11 @@ class UploadState(BaseState):
                     settings,
                     existing_count=len(self.documents) - 1,
                 )
+                current_upload_bytes = sum(len(v) for v in self._get_uploads().values())
+                if current_upload_bytes + len(data) > settings.max_session_upload_bytes:
+                    raise UploadValidationError(
+                        "Session upload limit exceeded; clear documents and try again"
+                    )
                 doc.filename = safe_name
                 doc.size_mb = round(len(data) / (1024 * 1024), 4)
                 doc.status = "uploaded"
@@ -224,7 +232,27 @@ class UploadState(BaseState):
             doc.error_message = f"Could not queue task: {exc}"
             doc.message = "Failed"
             logger.error("process_enqueue_failed", doc_id=doc_id, error=str(exc))
+            self._touch_documents()
+            return None
         self._touch_documents()
+        return self._arm_polling()
+
+    def _arm_polling(self):
+        registry = get_registry()
+        self._ensure_session()
+        if registry.get_value(self.session_id, "polling", False):
+            return None
+        token = uuid.uuid4().hex
+        registry.update_values(
+            self.session_id, {"polling": True, "poll_token": token}
+        )
+        return UploadState.poll_document_tasks(token)
+
+    @rx.event
+    def ensure_polling(self):
+        self._ensure_session()
+        if any(d.status in PROCESSING_STATUSES for d in self.documents):
+            return self._arm_polling()
 
     async def _poll_once(self) -> bool:
         """Process one polling tick; returns True if work was observed."""
@@ -336,19 +364,30 @@ class UploadState(BaseState):
                         doc.chunks = 0
                         doc.error_message = f"Indexing failed: {index_error}"
             else:
-                structures = dict(registry.get_value(session_id, "doc_structures", {}) or {})
-                structures.update(pending_structures)
-                if structures:
-                    registry.set_value(session_id, "doc_structures", structures)
-                    registry.set_value(
-                        session_id, "available_documents", sorted(structures.keys())
-                    )
+                survivors = []
                 for item in pending_docs:
                     doc = self._get_doc(item["doc_id"])
                     if doc is None:
                         missing_doc_ids.append(item["doc_id"])
-                        continue
-                    if doc.status != "indexing":
+                    elif doc.status == "indexing":
+                        survivors.append(item)
+                if survivors:
+                    survivor_ids = {item["doc_id"] for item in survivors}
+                    structures = dict(registry.get_value(session_id, "doc_structures", {}) or {})
+                    structures.update(
+                        {
+                            key: value
+                            for key, value in pending_structures.items()
+                            if isinstance(value, dict) and value.get("doc_id") in survivor_ids
+                        }
+                    )
+                    registry.set_value(session_id, "doc_structures", structures)
+                    registry.set_value(
+                        session_id, "available_documents", sorted(structures.keys())
+                    )
+                for item in survivors:
+                    doc = self._get_doc(item["doc_id"])
+                    if doc is None:
                         continue
                     doc.status = "completed"
                     doc.progress = 100
@@ -370,10 +409,20 @@ class UploadState(BaseState):
         return True
 
     @rx.event(background=True)
-    async def poll_document_tasks(self):
-        """Background polling loop with idle backoff; exits cleanly on cancellation."""
+    async def poll_document_tasks(self, token: str = ""):
+        """Self-limiting polling loop with idle backoff and generation token.
+
+        The loop exits when there are no active documents, when the session has
+        been cleared/purged, or when a newer token supersedes this loop. New
+        work re-arms a loop explicitly from ``process_document``.
+        """
+        registry = get_registry()
+        session_id = self.session_id
+        my_token = token or registry.get_value(session_id, "poll_token", "")
         try:
             while True:
+                if registry.get_value(session_id, "poll_token", "") != my_token:
+                    break
                 did_work = False
                 try:
                     did_work = await self._poll_once()
@@ -385,10 +434,29 @@ class UploadState(BaseState):
                         session_id=getattr(self, "session_id", ""),
                         error=str(exc),
                     )
+                async with self:
+                    active = any(d.status in PROCESSING_STATUSES for d in self.documents)
+                if not active:
+                    if registry.get_value(session_id, "poll_token", "") == my_token:
+                        registry.set_value(session_id, "polling", False)
+                    async with self:
+                        active_now = any(
+                            d.status in PROCESSING_STATUSES for d in self.documents
+                        )
+                    if active_now:
+                        my_token = uuid.uuid4().hex
+                        registry.update_values(
+                            session_id, {"polling": True, "poll_token": my_token}
+                        )
+                        continue
+                    break
                 await asyncio.sleep(1.0 if did_work else 4.0)
         except asyncio.CancelledError:
-            logger.info("poll_loop_cancelled", session_id=getattr(self, "session_id", ""))
+            logger.info("poll_loop_cancelled", session_id=session_id)
             raise
+        finally:
+            if registry.get_value(session_id, "poll_token", "") == my_token:
+                registry.set_value(session_id, "polling", False)
 
     @rx.event
     def stop_processing(self, doc_id: str):
@@ -418,7 +486,7 @@ class UploadState(BaseState):
         doc.pages = 0
         doc.chunks = 0
         self._touch_documents()
-        self.process_document(doc_id)
+        return self.process_document(doc_id)
 
     @rx.event
     def clear_document(self, doc_id: str):
@@ -427,7 +495,6 @@ class UploadState(BaseState):
         self._drop_upload(doc_id)
 
         doc = self._get_doc(doc_id)
-        filename = doc.filename if doc is not None else None
         if doc is not None and doc.task_id and doc.status in PROCESSING_STATUSES:
             try:
                 celery_app.control.revoke(doc.task_id, terminate=True)
@@ -440,14 +507,17 @@ class UploadState(BaseState):
         except Exception as exc:
             logger.warning("chunk_delete_failed", doc_id=doc_id, error=str(exc))
 
-        if filename:
-            structures = dict(registry.get_value(self.session_id, "doc_structures", {}) or {})
-            if filename in structures:
-                structures.pop(filename, None)
-                registry.set_value(self.session_id, "doc_structures", structures)
-                registry.set_value(
-                    self.session_id, "available_documents", sorted(structures.keys())
-                )
+        structures = dict(registry.get_value(self.session_id, "doc_structures", {}) or {})
+        structures = {
+            key: value
+            for key, value in structures.items()
+            if not isinstance(value, dict) or value.get("doc_id") != doc_id
+        }
+        if structures or registry.get_value(self.session_id, "doc_structures"):
+            registry.set_value(self.session_id, "doc_structures", structures)
+            registry.set_value(
+                self.session_id, "available_documents", sorted(structures.keys())
+            )
 
         self.documents = [d for d in self.documents if d.doc_id != doc_id]
         self._update_stats()
@@ -462,8 +532,12 @@ class UploadState(BaseState):
 
     @rx.event
     def process_all_documents(self):
+        poll_event = None
         for doc_id in [d.doc_id for d in self.documents if d.status == "uploaded"]:
-            self.process_document(doc_id)
+            event = self.process_document(doc_id)
+            if event is not None:
+                poll_event = event
+        return poll_event or self._arm_polling()
 
     @rx.event
     def clear_all_documents(self):

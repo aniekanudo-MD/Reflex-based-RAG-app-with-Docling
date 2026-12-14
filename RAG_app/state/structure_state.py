@@ -4,9 +4,11 @@ from __future__ import annotations
 import reflex as rx
 from pydantic import BaseModel
 
-from ..core.logging_config import logger
+from ..core.logging_config import get_logger
 from ..core.session_registry import get_registry
 from .base_state import BaseState
+
+logger = get_logger(__name__)
 
 
 def _asset_base_url() -> str:

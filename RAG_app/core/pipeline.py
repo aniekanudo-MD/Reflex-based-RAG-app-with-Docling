@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
@@ -94,11 +95,14 @@ def deserialize_chunks(data: Iterable[dict[str, Any]]) -> list[Document]:
     ]
 
 
+_BATCH_SUFFIX_RE = re.compile(r" \(Pages \d+-\d+\)$")
+
+
 def group_docling_docs(docling_docs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for batch in docling_docs:
         full_name = str(batch.get("filename", ""))
-        base_name = full_name.split(" (Pages")[0] if " (Pages" in full_name else full_name
+        base_name = _BATCH_SUFFIX_RE.sub("", full_name)
         grouped[base_name].append(batch)
     return dict(grouped)
 

@@ -69,6 +69,20 @@ class SessionRegistry:
                 return default
             return entry.data.get(key, default)
 
+    def lock(self, session_id: str) -> threading.RLock:
+        """Return a per-session re-entrant lock for vector-store operations."""
+        now = self._clock()
+        with self._lock:
+            entry = self._store.get(session_id)
+            if entry is None:
+                entry = _SessionEntry(created_at=now, last_accessed=now)
+                self._store[session_id] = entry
+            lock = entry.data.get("vector_lock")
+            if lock is None:
+                lock = threading.RLock()
+                entry.data["vector_lock"] = lock
+            return lock
+
     def set_value(self, session_id: str, key: str, value: Any, touch: bool = True) -> None:
         now = self._clock()
         with self._lock:

@@ -10,9 +10,11 @@ from pydantic import BaseModel
 
 from ..core.chat_helpers import extract_message_text
 from ..core.citations import extract_citations
-from ..core.logging_config import logger
+from ..core.logging_config import get_logger
 from ..core.session_registry import get_registry
 from .base_state import BaseState
+
+logger = get_logger(__name__)
 
 
 class Citation(BaseModel):
@@ -34,7 +36,6 @@ class ChatState(BaseState):
     current_question: str = ""
     is_streaming: bool = False
     thread_id: str = "main_conversation"
-    cancel_requested: bool = False
 
     def _ensure_session(self) -> None:
         if not self.session_id:
@@ -52,7 +53,6 @@ class ChatState(BaseState):
     @rx.event
     def cancel_streaming(self):
         self._ensure_session()
-        self.cancel_requested = True
         get_registry().set_value(self.session_id, "chat_cancel", True)
 
     @rx.event
@@ -100,7 +100,6 @@ class ChatState(BaseState):
                 return
             self.current_question = ""
             self.is_streaming = True
-            self.cancel_requested = False
             get_registry().set_value(self.session_id, "chat_cancel", False)
             self.chat_history = [
                 *self.chat_history,
@@ -182,4 +181,3 @@ class ChatState(BaseState):
             registry.set_value(self.session_id, "chat_cancel", False)
             async with self:
                 self.is_streaming = False
-                self.cancel_requested = False

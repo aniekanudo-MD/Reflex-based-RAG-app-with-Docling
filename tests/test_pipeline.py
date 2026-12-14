@@ -7,6 +7,7 @@ from RAG_app.core.pipeline import (
     decode_upload,
     deserialize_chunks,
     encode_upload,
+    group_docling_docs,
     interpret_task_snapshot,
     new_document,
     serialize_chunks,
@@ -86,3 +87,14 @@ def test_count_extracted_pages_does_not_multiply_pages():
     assert count_extracted_pages(docs) == 10
     fallback = [Document(page_content="x", metadata={"filename": "a", "page": 1})]
     assert count_extracted_pages(fallback) == 1
+
+
+def test_group_docling_docs_strips_only_real_batch_suffix():
+    batches = [
+        {"filename": "report.pdf (Pages 1-50)"},
+        {"filename": "report.pdf (Pages 51-80)"},
+        {"filename": "Notes (Pages 3).pdf (Pages 1-5)"},
+    ]
+    grouped = group_docling_docs(batches)
+    assert sorted(grouped.keys()) == ["Notes (Pages 3).pdf", "report.pdf"]
+    assert len(grouped["report.pdf"]) == 2

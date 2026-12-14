@@ -10,7 +10,9 @@ from io import BytesIO
 from typing import Any
 
 from .assets import AssetStore, get_asset_store
-from .logging_config import logger
+from .logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 class DocumentStructureVisualizer:

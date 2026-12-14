@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import reflex as rx
 
+from .. import __version__
 from ..state.base_state import BaseState
 from ..state.upload_state import UploadState
 from .upload import upload_zone
@@ -134,6 +135,7 @@ def document_card(doc) -> rx.Component:
                         width="100%",
                         color_scheme="orange",
                         height="6px",
+                        custom_attrs={"aria-label": "Document processing progress"},
                     ),
                     rx.text(doc.message, size="1", color=MUTED),
                     spacing="1",
@@ -160,6 +162,7 @@ def document_card(doc) -> rx.Component:
                     variant="soft",
                     color_scheme="red",
                     size="1",
+                    custom_attrs={"aria-label": "Remove document"},
                 ),
                 spacing="2",
                 width="100%",
@@ -236,7 +239,14 @@ def sidebar() -> rx.Component:
             ),
             rx.divider(),
             upload_zone(),
-            rx.box(doc_list, flex="1", min_height="0", overflow_y="auto", width="100%"),
+            rx.box(
+                doc_list,
+                flex="1",
+                min_height="0",
+                max_height=rx.breakpoints(initial="320px", md="none"),
+                overflow_y="auto",
+                width="100%",
+            ),
             rx.divider(),
             rx.cond(
                 UploadState.has_documents,
@@ -273,6 +283,7 @@ def sidebar() -> rx.Component:
                 columns="2",
                 spacing="2",
                 width="100%",
+                display=rx.breakpoints(initial="none", md="grid"),
             ),
             rx.hstack(
                 rx.text(
@@ -290,8 +301,9 @@ def sidebar() -> rx.Component:
                     variant="ghost",
                     color_scheme="orange",
                     size="1",
+                    custom_attrs={"aria-label": "Toggle color mode"},
                 ),
-                rx.text("v3.0", size="1", color=MUTED),
+                rx.text(f"v{__version__}", size="1", color=MUTED),
                 width="100%",
                 align="center",
                 spacing="2",
@@ -314,19 +326,27 @@ def sidebar() -> rx.Component:
         border_right=f"1px solid {rx.color('slate', 4)}",
         overflow="hidden",
         flex_shrink="0",
+        order=rx.breakpoints(initial="2", md="0"),
     )
 
 
 def layout(content: rx.Component) -> rx.Component:
     return rx.flex(
+        rx.el.a(
+            "Skip to content",
+            href="#main-content",
+            class_name="skip-link",
+        ),
         sidebar(),
         rx.box(
             content,
+            id="main-content",
             flex="1",
             min_width="0",
             padding="1.25em",
             overflow_y="auto",
             height=rx.breakpoints(initial="auto", md="100dvh"),
+            order=rx.breakpoints(initial="1", md="0"),
             background=rx.color_mode_cond(
                 light=rx.color("slate", 1),
                 dark=rx.color("slate", 2),

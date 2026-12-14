@@ -14,7 +14,7 @@ from .document_processor import (
     count_extracted_pages,
     get_document_processor,
 )
-from .logging_config import logger
+from .logging_config import get_logger
 from .pipeline import (
     decode_upload,
     group_docling_docs,
@@ -22,6 +22,8 @@ from .pipeline import (
 )
 from .structure import DocumentStructureVisualizer
 from .vector_store import VectorStoreManager
+
+logger = get_logger(__name__)
 
 
 def _failure(doc_id: str, error: str, pages: int = 0, chunks: int = 0) -> dict[str, Any]:
@@ -74,7 +76,12 @@ def process_document_task(self, file_data: str, filename: str, doc_id: str) -> d
         grouped = group_docling_docs(docling_docs)
         for base_name, batches in sorted(grouped.items()):
             visualizer = DocumentStructureVisualizer(batches)
-            doc_structures[base_name] = visualizer.export_full_structure()
+            key = f"{base_name} [{doc_id[:8]}]"
+            doc_structures[key] = {
+                "filename": base_name,
+                "doc_id": doc_id,
+                **visualizer.export_full_structure(),
+            }
 
         return {
             "success": True,

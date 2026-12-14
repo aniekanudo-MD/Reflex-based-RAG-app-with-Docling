@@ -79,6 +79,7 @@ log "Starting Celery worker on queue '$CELERY_QUEUE'..."
 uv run celery -A RAG_app.core.celery_app worker \
     --loglevel=info \
     --pool=prefork \
+    --concurrency="${CELERY_CONCURRENCY:-2}" \
     --max-tasks-per-child=5 \
     --hostname=rag-worker@%h \
     --queues="$CELERY_QUEUE" \

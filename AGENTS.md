@@ -20,7 +20,7 @@ The project is strictly split into three layers:
 - `core/session_registry.py` is a thread-safe (`RLock`) registry with TTL expiry and per-session entries holding `{uploads, vectorstore, vector_store_manager, agent, doc_structures, ...}`.
 - Clearing a session deletes its Chroma collection and data. Inactive sessions expire via `SESSION_TTL_SECONDS`; `BaseState.on_load` purges expired sessions.
 - Upload buffers are stored inside the session entry (never module-level globals) and vector-store collection names are unique per session (`rag_<safe_session>_<uuid>`).
-- Extracted image assets live in a separate TTL/size-bounded in-memory asset store and are served via `/api/assets/{asset_id}`.
+- Extracted image assets use a Redis-backed TTL/size-bounded store in production (falling back to in-memory in tests) so Celery-worker-produced assets are served by the backend via `/api/assets/{asset_id}`.
 
 ### Background Processing (Celery + Redis)
 
@@ -104,9 +104,13 @@ Due to a confirmed bug in `langchain-google-genai` (Issue #1704), `embed_documen
 
 **Rule**: Reflex 0.9 requires typed state collections for `rx.foreach`. State lists/dicts use Pydantic models (`DocumentItem`, `ChatMessage`, `HierarchyItem`, `TableItem`, `PictureItem`, etc.) rather than `list[dict[str, Any]]`.
 
+### 13. Poll Loop Lifecycle
+
+**Rule**: polling loops are self-limiting and generation-token guarded. `process_document` arms a loop explicitly; the loop exits when no documents are active or its token is superseded, and clears the registry `polling` flag in `finally`. Do not start an unconditional infinite loop from `on_load`.
+
 ### 10. Use Structured Logging (Not print())
 
-**Rule**: All modules must use `structlog` via `from .logging_config import logger`. Never use `print()` for logging.
+**Rule**: All modules must use `structlog` via `get_logger(__name__)` from `logging_config` (`logger = get_logger(__name__)`). Never use `print()` for logging.
 
 **Why**: The project configures `structlog` with JSON rendering, rotating file handlers (`logs/app.log`), and console output. Using `print()` bypasses all of this, making logs inconsistent and unparseable.
 

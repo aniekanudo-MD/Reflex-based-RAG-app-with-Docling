@@ -64,4 +64,9 @@ def setup_logging():
     return structlog.get_logger()
 
 
+def get_logger(name: str):
+    """Return a lazy structured logger bound to a module name."""
+    return structlog.get_logger(name)
+
+
 logger = setup_logging()

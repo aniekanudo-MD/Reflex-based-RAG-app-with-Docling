@@ -18,7 +18,7 @@ def message_bubble(msg) -> rx.Component:
             spacing="2",
             align="center",
         ),
-        rx.markdown(msg.content),
+        rx.markdown(msg.content, class_name="markdown-body"),
     )
 
     return rx.cond(
@@ -26,7 +26,7 @@ def message_bubble(msg) -> rx.Component:
         rx.hstack(
             rx.spacer(),
             rx.box(
-                rx.markdown(msg.content),
+                rx.markdown(msg.content, class_name="markdown-body"),
                 background=rx.color("orange", 9),
                 color="white",
                 border_radius="16px 16px 0 16px",
@@ -145,7 +145,7 @@ def chat_interface() -> rx.Component:
                 rx.cond(
                     ChatState.chat_history.length() == 0,
                     welcome_state(),
-                    rx.scroll_area(
+                    rx.auto_scroll(
                         rx.vstack(
                             rx.foreach(ChatState.chat_history, message_bubble),
                             width="100%",
@@ -154,7 +154,7 @@ def chat_interface() -> rx.Component:
                         ),
                         height="100%",
                         width="100%",
-                        scrollbars="vertical",
+                        class_name="chat-scroll",
                     ),
                 ),
                 flex="1",
@@ -169,8 +169,8 @@ def chat_interface() -> rx.Component:
                     value=ChatState.current_question,
                     on_change=ChatState.set_question,
                     on_key_down=ChatState.handle_key_down,
-                    disabled=ChatState.is_streaming,
                     size="3",
+                    custom_attrs={"aria-label": "Ask about your documents"},
                     border_radius="full",
                     flex="1",
                     width="100%",
@@ -183,6 +183,7 @@ def chat_interface() -> rx.Component:
                     color_scheme="orange",
                     size="3",
                     radius="full",
+                    custom_attrs={"aria-label": "Send message"},
                 ),
                 width="100%",
                 spacing="2",
@@ -195,6 +196,7 @@ def chat_interface() -> rx.Component:
                     rx.text("Generating answer...", size="1", color=MUTED),
                     spacing="2",
                     align="center",
+                    custom_attrs={"aria-live": "polite", "role": "status"},
                 ),
             ),
             width="100%",

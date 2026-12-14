@@ -5,11 +5,13 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .agent import create_documentation_agent
-from .logging_config import logger
+from .logging_config import get_logger
 from .pipeline import deserialize_chunks
 from .session_registry import SessionRegistry, get_registry
 from .tools import create_search_tool
 from .vector_store import VectorStoreManager
+
+logger = get_logger(__name__)
 
 
 def index_chunks_for_session(
@@ -30,22 +32,27 @@ def index_chunks_for_session(
     if not chunk_docs:
         return 0
 
-    manager = manager or registry.get_value(session_id, "vector_store_manager")
-    if manager is None:
-        manager = VectorStoreManager()
-        registry.set_value(session_id, "vector_store_manager", manager)
+    lock = registry.lock(session_id)
+    with lock:
+        manager = manager or registry.get_value(session_id, "vector_store_manager")
+        if manager is None:
+            manager = VectorStoreManager()
+            registry.set_value(session_id, "vector_store_manager", manager)
 
-    vectorstore = registry.get_value(session_id, "vectorstore")
-    if vectorstore is None:
-        vectorstore = manager.create_vectorstore(chunk_docs, session_id=session_id)
-    else:
-        manager.add_documents(vectorstore, chunk_docs)
-    registry.set_value(session_id, "vectorstore", vectorstore)
+        vectorstore = registry.get_value(session_id, "vectorstore")
+        if vectorstore is None:
+            vectorstore = manager.create_vectorstore(chunk_docs, session_id=session_id)
+        else:
+            manager.add_documents(vectorstore, chunk_docs)
+        registry.set_value(session_id, "vectorstore", vectorstore)
 
-    if registry.get_value(session_id, "agent") is None:
-        search_tool = tool_factory(vectorstore)
-        agent = agent_factory([search_tool])
-        registry.set_value(session_id, "agent", agent)
+        if registry.get_value(session_id, "agent") is None:
+            try:
+                search_tool = tool_factory(vectorstore, lock=lock)
+            except TypeError:
+                search_tool = tool_factory(vectorstore)
+            agent = agent_factory([search_tool])
+            registry.set_value(session_id, "agent", agent)
 
     logger.info(
         "indexing_complete",
@@ -69,6 +76,7 @@ def delete_chunks_for_session(
     if manager is None:
         manager = VectorStoreManager()
     deleted = 0
-    for doc_id in doc_ids:
-        deleted += manager.delete_document(vectorstore, doc_id)
+    with registry.lock(session_id):
+        for doc_id in doc_ids:
+            deleted += manager.delete_document(vectorstore, doc_id)
     return deleted

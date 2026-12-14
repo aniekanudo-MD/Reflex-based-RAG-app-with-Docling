@@ -59,7 +59,8 @@ def test_task_returns_json_safe_success_with_correct_page_count(monkeypatch):
     assert result["success"] is True
     assert result["stats"] == {"pages": 3, "chunks": 1}
     assert result["chunks"][0]["metadata"]["doc_id"] == "doc-1"
-    assert "a.pdf" in result["doc_structures"]
+    assert "a.pdf [doc-1]" in result["doc_structures"]
+    assert result["doc_structures"]["a.pdf [doc-1]"]["doc_id"] == "doc-1"
     # Must be JSON serializable for the Celery JSON backend.
     json.dumps(result)
 

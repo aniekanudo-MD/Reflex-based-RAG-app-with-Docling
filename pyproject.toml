@@ -1,6 +1,6 @@
 [project]
 name = "reflex-based-rag-app-with-docling"
-version = "0.1.0"
+version = "3.0.0"
 description = "Document Intelligence Agent with Docling & Gemini"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -53,6 +53,8 @@ class Settings:
     session_ttl_seconds: int = 3600
     asset_ttl_seconds: int = 3600
     asset_max_bytes: int = 25 * 1024 * 1024
+    asset_max_total_bytes: int = 100 * 1024 * 1024
+    max_session_upload_bytes: int = 100 * 1024 * 1024
     celery_queue: str = "rag_tasks"
 
     def __post_init__(self) -> None:
@@ -70,6 +72,12 @@ class Settings:
             raise ConfigurationError("SESSION_TTL_SECONDS must be > 0")
         if self.asset_max_bytes <= 0:
             raise ConfigurationError("ASSET_MAX_BYTES must be > 0")
+        if self.asset_max_total_bytes < self.asset_max_bytes:
+            raise ConfigurationError("ASSET_MAX_TOTAL_BYTES must be >= ASSET_MAX_BYTES")
+        if self.max_session_upload_bytes < self.max_upload_bytes:
+            raise ConfigurationError(
+                "MAX_SESSION_UPLOAD_MB must be >= MAX_UPLOAD_MB"
+            )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -88,6 +96,17 @@ class Settings:
             session_ttl_seconds=_parse_int(values, "SESSION_TTL_SECONDS", 3600, minimum=1),
             asset_ttl_seconds=_parse_int(values, "ASSET_TTL_SECONDS", 3600, minimum=1),
             asset_max_bytes=_parse_int(values, "ASSET_MAX_BYTES", 25 * 1024 * 1024, minimum=1),
+            asset_max_total_bytes=_parse_int(
+                values, "ASSET_MAX_TOTAL_BYTES", 100 * 1024 * 1024, minimum=1
+            ),
+            max_session_upload_bytes=_parse_int(
+                values,
+                "MAX_SESSION_UPLOAD_MB",
+                100,
+                minimum=1,
+            )
+            * 1024
+            * 1024,
             celery_queue=values.get("CELERY_QUEUE", "rag_tasks"),
         )
 

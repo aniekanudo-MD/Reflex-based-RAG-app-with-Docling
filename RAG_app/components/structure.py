@@ -143,6 +143,10 @@ def _tables_tab() -> rx.Component:
                             table.has_rows,
                             rx.box(
                                 rx.table.root(
+                                    rx.el.caption(
+                                        table.display_title,
+                                        style={"caption_side": "top", "text_align": "left"},
+                                    ),
                                     rx.table.header(
                                         rx.table.row(
                                             rx.foreach(

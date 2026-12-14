@@ -6,10 +6,12 @@ from typing import Annotated
 
 from langchain_core.tools import tool
 
-from .logging_config import logger
+from .logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
-def create_search_tool(vectorstore, k: int = 8):
+def create_search_tool(vectorstore, k: int = 8, lock=None):
     """Create an async, non-blocking search tool bound to a vector store."""
 
     @tool
@@ -21,10 +23,14 @@ def create_search_tool(vectorstore, k: int = 8):
         Use this tool when you need to find specific information from the
         uploaded documents.
         """
+        def _search():
+            if lock is None:
+                return vectorstore.similarity_search(query, k=k)
+            with lock:
+                return vectorstore.similarity_search(query, k=k)
+
         try:
-            results = await asyncio.to_thread(
-                lambda: vectorstore.similarity_search(query, k=k)
-            )
+            results = await asyncio.to_thread(_search)
             if not results:
                 return "No relevant information found in the documents for this query."
 

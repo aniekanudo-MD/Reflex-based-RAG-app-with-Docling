@@ -1,9 +1,14 @@
-/* Global CSS overrides and custom styles */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+/* Global styles. Prefer Reflex/Radix props in components; only stable,
+   app-owned class names and element selectors are styled here. */
 
 :root {
-    --font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+        Roboto, sans-serif;
+    --focus-ring: #ea580c;
+}
+
+html {
+    scroll-behavior: smooth;
 }
 
 body {
@@ -12,117 +17,124 @@ body {
     padding: 0;
 }
 
-/* Smooth scrolling */
-* {
-    scroll-behavior: smooth;
-}
-
-/* Custom scrollbar - Light Mode */
-::webkit-scrollbar {
+/* Scrollbars (correct ::-webkit-* pseudo-elements). */
+::-webkit-scrollbar {
     width: 8px;
     height: 8px;
 }
 
-::webkit-scrollbar-track {
-    background: #f1f1f1;
+::-webkit-scrollbar-track {
+    background: transparent;
 }
 
-::webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
     background: #cbd5e0;
     border-radius: 4px;
 }
 
-::webkit-scrollbar-thumb:hover {
+::-webkit-scrollbar-thumb:hover {
     background: #a0aec0;
 }
 
-/* Dark Mode Scrollbar */
-[data-theme="dark"] ::webkit-scrollbar-track {
-    background: #1c1917;
-}
-
-[data-theme="dark"] ::webkit-scrollbar-thumb {
+.dark ::-webkit-scrollbar-thumb,
+[data-theme='dark'] ::-webkit-scrollbar-thumb {
     background: #44403c;
-    border-radius: 4px;
 }
 
-[data-theme="dark"] ::webkit-scrollbar-thumb:hover {
+.dark ::-webkit-scrollbar-thumb:hover,
+[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
     background: #57534e;
 }
 
-/* Card shadows and transitions */
-.rx-Card {
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
-    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-                box-shadow 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+/* App-owned surfaces. */
+.upload-zone {
+    transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-/* Upload area hover effect */
-.rx-Upload:hover {
-    border-color: #ea580c !important;
-    background-color: rgba(234, 88, 12, 0.05) !important;
+.chat-scroll {
+    overflow-anchor: auto;
 }
 
-/* Markdown styling in chat */
-.rx-Markdown {
-    line-height: 1.6;
+.markdown-body {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
 }
 
-.rx-Markdown p {
+.markdown-body p {
     margin: 0.5em 0;
 }
 
-.rx-Markdown code {
-    background-color: rgba(234, 88, 12, 0.1);
-    padding: 0.2em 0.4em;
-    border-radius: 3px;
+.markdown-body p:first-child {
+    margin-top: 0;
+}
+
+.markdown-body p:last-child {
+    margin-bottom: 0;
+}
+
+.markdown-body code {
+    background-color: rgba(234, 88, 12, 0.12);
+    padding: 0.15em 0.35em;
+    border-radius: 4px;
     font-size: 0.9em;
 }
 
-.rx-Markdown pre {
+.markdown-body pre {
     background-color: #1c1917;
     color: #fafaf9;
-    padding: 1em;
-    border-radius: 6px;
+    padding: 0.9em;
+    border-radius: 8px;
     overflow-x: auto;
 }
 
-/* Button hover effects */
-button:not(:disabled):hover {
-    transform: translateY(-1px);
-    transition: transform 0.2s ease;
+.markdown-body pre code {
+    background: transparent;
+    padding: 0;
 }
 
-button:not(:disabled):active {
-    transform: translateY(0);
-}
-
-/* Progress bar animation */
-@keyframes progress-indeterminate {
-    0% {
-        left: -40%;
-    }
-    100% {
-        left: 100%;
-    }
-}
-
-/* Table styling */
-table {
+.markdown-body table {
     border-collapse: collapse;
     width: 100%;
+    margin: 0.75em 0;
 }
 
-th, td {
-    padding: 0.75em;
+.markdown-body th,
+.markdown-body td {
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    padding: 0.5em 0.65em;
     text-align: left;
 }
 
-/* Message appear animation */
+/* Skip link: hidden until keyboard focus. */
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 1000;
+    background: #ea580c;
+    color: #fff;
+    padding: 0.6em 1em;
+    border-radius: 0 0 8px 0;
+}
+
+.skip-link:focus {
+    left: 0;
+}
+
+/* Visible keyboard focus for non-Radix focusable elements too. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
 @keyframes message-appear {
     from {
         opacity: 0;
-        transform: translateY(10px);
+        transform: translateY(6px);
     }
     to {
         opacity: 1;
@@ -130,19 +142,32 @@ th, td {
     }
 }
 
-/* Typing indicator */
-@keyframes typing-bounce {
-    0%, 60%, 100% {
-        transform: translateY(0);
+@media (prefers-reduced-motion: no-preference) {
+    .chat-scroll > div > div {
+        animation: message-appear 0.18s ease-out;
     }
-    30% {
-        transform: translateY(-4px);
+
+    button:not(:disabled):hover {
+        transform: translateY(-1px);
+        transition: transform 0.15s ease;
     }
 }
 
-/* Responsive adjustments */
-@media (max-width: 768px) {
-    .rx-Grid {
-        grid-template-columns: 1fr !important;
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    button:not(:disabled):hover {
+        transform: none;
     }
 }

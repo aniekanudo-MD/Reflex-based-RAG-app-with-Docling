@@ -44,10 +44,13 @@ by default; destructive cleanup is opt-in via `RAG_PURGE_TASK_META=1` /
 | `EMBEDDING_RPM_LIMIT` | `5` | Requests/minute pacing |
 | `EMBEDDING_MAX_RETRIES` | `5` | Retries on 429 |
 | `MAX_UPLOAD_MB` | `50` | Per-file size limit |
+| `MAX_SESSION_UPLOAD_MB` | `100` | Total staged upload budget per session |
 | `MAX_FILES_PER_SESSION` | `10` | Files per session |
 | `SESSION_TTL_SECONDS` | `3600` | Inactive session expiry |
 | `ASSET_TTL_SECONDS` | `3600` | Extracted image asset TTL |
 | `ASSET_MAX_BYTES` | `26214400` | Max single extracted image size |
+| `ASSET_MAX_TOTAL_BYTES` | `104857600` | In-memory asset store budget |
+| `ASSET_BACKEND` | `auto` | `auto`, `redis`, or `memory` asset transport |
 | `REDIS_URL` | `redis://localhost:6379/0` | Celery broker/result backend |
 | `CELERY_QUEUE` | `rag_tasks` | Dedicated task queue |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
@@ -98,7 +101,7 @@ uv run ruff check .
 Tests cover configuration/validation, session isolation/TTL, vector-store ID
 determinism and per-session collections, structure serialization and XSS safety,
 asset store limits, citations, pipeline/task contracts, indexing/agent reuse,
-and security regressions.
+and security regressions, plus state-layer polling/upload/chat/cancel transitions.
 
 ### Manual smoke test
 

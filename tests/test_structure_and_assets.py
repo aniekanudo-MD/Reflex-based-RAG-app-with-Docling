@@ -94,3 +94,60 @@ def test_asset_store_ttl_and_max_size():
 
     now[0] = 11.0
     assert store.get(aid) is None
+
+
+class FakeRedis:
+    def __init__(self):
+        self.hashes = {}
+        self.expires = {}
+        self.pipeline_calls = []
+
+    def pipeline(self):
+        fake = self
+
+        class Pipe:
+            def __init__(self):
+                self.ops = []
+
+            def hset(self, key, mapping):
+                fake.hashes[key] = dict(mapping)
+                self.ops.append(("hset", key))
+
+            def expire(self, key, ttl):
+                fake.expires[key] = ttl
+                self.ops.append(("expire", key))
+
+            def execute(self):
+                fake.pipeline_calls.extend(self.ops)
+
+        return Pipe()
+
+    def hgetall(self, key):
+        return {k.encode(): (v.encode() if isinstance(v, str) else v) for k, v in self.hashes.get(key, {}).items()}
+
+    def delete(self, *keys):
+        for key in keys:
+            self.hashes.pop(key, None)
+
+    def scan_iter(self, match=None, count=None):
+        prefix = match.replace("*", "") if match else ""
+        return [key for key in list(self.hashes) if key.startswith(prefix)]
+
+
+def test_redis_asset_store_shared_cross_process_semantics():
+    from RAG_app.core.assets import RedisAssetStore
+
+    client = FakeRedis()
+    store = RedisAssetStore(ttl_seconds=60, client=client)
+    asset_id = store.put(b"png-bytes", media_type="image/png")
+    key = f"rag:asset:{asset_id}"
+    assert client.expires[key] == 60
+    assert client.hashes[key]["data"] == b"png-bytes"
+
+    asset = store.get(asset_id)
+    assert asset is not None
+    assert asset.data == b"png-bytes"
+    assert asset.media_type == "image/png"
+
+    store.delete(asset_id)
+    assert store.get(asset_id) is None

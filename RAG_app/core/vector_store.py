@@ -10,7 +10,9 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .embeddings import GeminiEmbedder
-from .logging_config import logger
+from .logging_config import get_logger
+
+logger = get_logger(__name__)
 
 _SAFE_COLLECTION_RE = re.compile(r"[^a-zA-Z0-9_-]")
 
