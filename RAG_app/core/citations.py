@@ -33,3 +33,19 @@ def extract_citations(text: str) -> list[dict[str, Any]]:
             }
         )
     return citations
+
+
+def filter_citations(
+    citations: list[dict[str, Any]],
+    allowed_pages: dict[str, int],
+) -> list[dict[str, Any]]:
+    """Keep only citations that refer to indexed documents/pages."""
+    filtered = []
+    for citation in citations:
+        filename = str(citation.get("filename", ""))
+        page = int(citation.get("page", 0) or 0)
+        max_page = allowed_pages.get(filename)
+        if max_page is None or page < 1 or page > int(max_page):
+            continue
+        filtered.append(citation)
+    return filtered

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from typing import Any
 from uuid import uuid4
@@ -12,7 +13,11 @@ from pydantic import BaseModel
 from ..core.celery_app import celery_app
 from ..core.celery_tasks import process_document_task
 from ..core.config import get_settings
-from ..core.indexing import delete_chunks_for_session, index_chunks_for_session
+from ..core.indexing import (
+    SessionChangedError,
+    delete_chunks_for_session,
+    index_chunks_for_session,
+)
 from ..core.logging_config import get_logger
 from ..core.pipeline import (
     PROCESSING_STATUSES,
@@ -27,6 +32,9 @@ from .structure_state import StructureState
 
 logger = get_logger(__name__)
 
+MAX_CONSECUTIVE_BROKER_FAILURES = 3
+STALE_TASK_SECONDS = 900
+
 
 class DocumentItem(BaseModel):
     doc_id: str = ""
@@ -39,6 +47,8 @@ class DocumentItem(BaseModel):
     chunks: int = 0
     task_id: str = ""
     error_message: str = ""
+    failure_count: int = 0
+    queued_at: float = 0.0
 
 
 class DocumentStats(BaseModel):
@@ -81,6 +91,7 @@ class UploadState(BaseState):
 
     documents: list[DocumentItem] = []
     document_stats: DocumentStats = DocumentStats()
+    broker_degraded: bool = False
 
     @rx.var
     def is_processing_any(self) -> bool:
@@ -136,6 +147,10 @@ class UploadState(BaseState):
             try:
                 raw_name = getattr(file, "filename", None) or "upload"
                 doc.filename = str(raw_name).replace("\\", "/").split("/")[-1] or "upload"
+                declared_size = getattr(file, "size", None)
+                if declared_size is not None and declared_size > settings.max_upload_bytes:
+                    max_mb = settings.max_upload_bytes / (1024 * 1024)
+                    raise UploadValidationError(f"File exceeds the {max_mb:.1f} MB limit")
                 data = await file.read()
                 safe_name, data = validate_upload(
                     raw_name,
@@ -179,9 +194,7 @@ class UploadState(BaseState):
                     error=str(exc),
                     session_id=self.session_id,
                 )
-            self.documents = [
-                DocumentItem(**d.model_dump()) for d in self.documents
-            ]
+            self.documents = [DocumentItem(**d.model_dump()) for d in self.documents]
 
         self._update_stats()
 
@@ -192,8 +205,8 @@ class UploadState(BaseState):
         self.documents = [DocumentItem(**d.model_dump()) for d in self.documents]
 
     @rx.event
-    def process_document(self, doc_id: str):
-        """Queue a single document for parsing in Celery."""
+    async def process_document(self, doc_id: str):
+        """Queue a single document for parsing in Celery without blocking the loop."""
         self._ensure_session()
         data = self._get_uploads().get(doc_id)
         if data is None:
@@ -203,19 +216,23 @@ class UploadState(BaseState):
                 doc.status = "error"
                 doc.message = "File data not available"
                 doc.error_message = "Please upload the file again"
-            return
+                self._touch_documents()
+            return None
 
         doc = self._get_doc(doc_id)
         if doc is None or doc.status in PROCESSING_STATUSES:
-            return
+            return None
 
         doc.status = "queued"
         doc.progress = 5
         doc.message = "Queued for processing..."
         doc.error_message = ""
         doc.task_id = ""
+        doc.failure_count = 0
+        doc.queued_at = time.time()
         try:
-            result = process_document_task.apply_async(
+            result = await asyncio.to_thread(
+                process_document_task.apply_async,
                 args=[encode_upload(data), doc.filename, doc_id],
                 queue=get_settings().celery_queue,
             )
@@ -240,7 +257,11 @@ class UploadState(BaseState):
     def _arm_polling(self):
         registry = get_registry()
         self._ensure_session()
-        if registry.get_value(self.session_id, "polling", False):
+        has_live_loop = bool(
+            registry.get_value(self.session_id, "polling", False)
+            and registry.get_value(self.session_id, "poll_token", "")
+        )
+        if has_live_loop:
             return None
         token = uuid.uuid4().hex
         registry.update_values(
@@ -256,6 +277,7 @@ class UploadState(BaseState):
 
     async def _poll_once(self) -> bool:
         """Process one polling tick; returns True if work was observed."""
+        registry = get_registry()
         async with self:
             docs_snapshot = [
                 (d.doc_id, d.task_id)
@@ -267,6 +289,7 @@ class UploadState(BaseState):
         if not docs_snapshot:
             return False
 
+        generation = registry.generation(session_id)
         task_ids = [task_id for _, task_id in docs_snapshot]
         snapshots = await asyncio.to_thread(_fetch_task_snapshots, task_ids)
 
@@ -274,15 +297,45 @@ class UploadState(BaseState):
         pending_docs: list[dict[str, Any]] = []
         pending_structures: dict[str, Any] = {}
         updated = False
+        broker_error = False
 
         async with self:
             for doc_id, task_id in docs_snapshot:
                 doc = self._get_doc(doc_id)
                 if doc is None or doc.task_id != task_id:
                     continue
-                snapshot = snapshots.get(task_id)
-                if snapshot is None or snapshot.get("error"):
+                if (
+                    doc.queued_at
+                    and time.time() - doc.queued_at > STALE_TASK_SECONDS
+                ):
+                    doc.status = "error"
+                    doc.progress = 0
+                    doc.message = "Failed"
+                    doc.error_message = "Processing task timed out. Please retry."
+                    updated = True
                     continue
+                snapshot = snapshots.get(task_id)
+                if snapshot is None:
+                    continue
+                if snapshot.get("error"):
+                    broker_error = True
+                    updated = True
+                    doc.failure_count = (doc.failure_count or 0) + 1
+                    if doc.failure_count >= MAX_CONSECUTIVE_BROKER_FAILURES:
+                        doc.status = "error"
+                        doc.progress = 0
+                        doc.message = "Failed"
+                        doc.error_message = (
+                            "Background worker unavailable. Check Redis/Celery and retry."
+                        )
+                    else:
+                        doc.message = (
+                            f"Waiting for worker (attempt {doc.failure_count}/"
+                            f"{MAX_CONSECUTIVE_BROKER_FAILURES})..."
+                        )
+                    continue
+
+                doc.failure_count = 0
                 update = interpret_task_snapshot(
                     snapshot.get("state", "PENDING"),
                     snapshot.get("info"),
@@ -301,6 +354,8 @@ class UploadState(BaseState):
                     doc.error_message = update.get("error_message", "Unknown error")
                     doc.message = "Failed"
                     doc.progress = 0
+                    doc.pages = 0
+                    doc.chunks = 0
                     logger.error(
                         "task_failed",
                         doc_id=doc_id,
@@ -323,6 +378,9 @@ class UploadState(BaseState):
                     )
                     ready_chunks.extend(chunks_data)
                     pending_structures.update(update.get("doc_structures", {}))
+            self.broker_degraded = broker_error or any(
+                (d.failure_count or 0) > 0 for d in self.documents
+            )
             self._touch_documents()
 
         if not pending_docs:
@@ -340,8 +398,18 @@ class UploadState(BaseState):
             return True
 
         index_error: str | None = None
+        session_changed = False
         try:
-            await asyncio.to_thread(index_chunks_for_session, session_id, ready_chunks)
+            await asyncio.to_thread(
+                index_chunks_for_session,
+                session_id,
+                ready_chunks,
+                expected_generation=generation,
+            )
+        except SessionChangedError as exc:
+            session_changed = True
+            index_error = str(exc)
+            logger.info("indexing_discarded_session_changed", session_id=session_id)
         except Exception as exc:
             index_error = str(exc)
             logger.error(
@@ -354,6 +422,9 @@ class UploadState(BaseState):
         missing_doc_ids: list[str] = []
         async with self:
             registry = get_registry()
+            if index_error is None and registry.generation(session_id) != generation:
+                session_changed = True
+                index_error = "Session changed during indexing"
             if index_error is not None:
                 for item in pending_docs:
                     doc = self._get_doc(item["doc_id"])
@@ -361,8 +432,13 @@ class UploadState(BaseState):
                         doc.status = "error"
                         doc.progress = 0
                         doc.message = "Failed"
+                        doc.pages = 0
                         doc.chunks = 0
-                        doc.error_message = f"Indexing failed: {index_error}"
+                        doc.error_message = (
+                            "Session was reset during processing; please retry."
+                            if session_changed
+                            else f"Indexing failed: {index_error}"
+                        )
             else:
                 survivors = []
                 for item in pending_docs:
@@ -373,7 +449,9 @@ class UploadState(BaseState):
                         survivors.append(item)
                 if survivors:
                     survivor_ids = {item["doc_id"] for item in survivors}
-                    structures = dict(registry.get_value(session_id, "doc_structures", {}) or {})
+                    structures = dict(
+                        registry.get_value(session_id, "doc_structures", {}) or {}
+                    )
                     structures.update(
                         {
                             key: value
@@ -423,20 +501,11 @@ class UploadState(BaseState):
             while True:
                 if registry.get_value(session_id, "poll_token", "") != my_token:
                     break
-                did_work = False
-                try:
-                    did_work = await self._poll_once()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.error(
-                        "poll_error",
-                        session_id=getattr(self, "session_id", ""),
-                        error=str(exc),
-                    )
+                registry.purge_expired()
                 async with self:
                     active = any(d.status in PROCESSING_STATUSES for d in self.documents)
                 if not active:
+                    registry.set_value(session_id, "active_work", False)
                     if registry.get_value(session_id, "poll_token", "") == my_token:
                         registry.set_value(session_id, "polling", False)
                     async with self:
@@ -450,34 +519,51 @@ class UploadState(BaseState):
                         )
                         continue
                     break
+                registry.update_values(session_id, {"active_work": True})
+                registry.touch(session_id)
+                did_work = False
+                try:
+                    did_work = await self._poll_once()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.error(
+                        "poll_error",
+                        session_id=getattr(self, "session_id", ""),
+                        error=str(exc),
+                    )
                 await asyncio.sleep(1.0 if did_work else 4.0)
         except asyncio.CancelledError:
             logger.info("poll_loop_cancelled", session_id=session_id)
             raise
         finally:
+            registry.set_value(session_id, "active_work", False)
             if registry.get_value(session_id, "poll_token", "") == my_token:
                 registry.set_value(session_id, "polling", False)
 
     @rx.event
-    def stop_processing(self, doc_id: str):
+    async def stop_processing(self, doc_id: str):
         doc = self._get_doc(doc_id)
         if doc is None or not doc.task_id:
             return
+        if doc.status == "indexing":
+            return
         try:
-            celery_app.control.revoke(doc.task_id, terminate=True)
+            await asyncio.to_thread(celery_app.control.revoke, doc.task_id, terminate=True)
             doc.status = "stopped"
             doc.message = "Stopped by user"
             doc.progress = 0
             logger.info("process_stopped", doc_id=doc_id, task_id=doc.task_id)
         except Exception as exc:
+            doc.error_message = f"Could not stop task: {exc}"
             logger.error("stop_failed", doc_id=doc_id, error=str(exc))
         self._touch_documents()
 
     @rx.event
-    def retry_document(self, doc_id: str):
+    async def retry_document(self, doc_id: str):
         doc = self._get_doc(doc_id)
         if doc is None:
-            return
+            return None
         doc.status = "uploaded"
         doc.error_message = ""
         doc.progress = 0
@@ -485,11 +571,13 @@ class UploadState(BaseState):
         doc.task_id = ""
         doc.pages = 0
         doc.chunks = 0
+        doc.failure_count = 0
+        doc.queued_at = 0.0
         self._touch_documents()
-        return self.process_document(doc_id)
+        return await self.process_document(doc_id)
 
     @rx.event
-    def clear_document(self, doc_id: str):
+    async def clear_document(self, doc_id: str):
         self._ensure_session()
         logger.info("clear_document", doc_id=doc_id, session_id=self.session_id)
         self._drop_upload(doc_id)
@@ -497,13 +585,20 @@ class UploadState(BaseState):
         doc = self._get_doc(doc_id)
         if doc is not None and doc.task_id and doc.status in PROCESSING_STATUSES:
             try:
-                celery_app.control.revoke(doc.task_id, terminate=True)
+                await asyncio.to_thread(
+                    celery_app.control.revoke, doc.task_id, terminate=True
+                )
             except Exception as exc:
                 logger.warning("revoke_failed", doc_id=doc_id, error=str(exc))
 
         registry = get_registry()
         try:
-            delete_chunks_for_session(self.session_id, [doc_id], registry=registry)
+            await asyncio.to_thread(
+                delete_chunks_for_session,
+                self.session_id,
+                [doc_id],
+                registry=registry,
+            )
         except Exception as exc:
             logger.warning("chunk_delete_failed", doc_id=doc_id, error=str(exc))
 
@@ -523,39 +618,35 @@ class UploadState(BaseState):
         self._update_stats()
 
         if not self.documents:
-            was_polling = registry.get_value(self.session_id, "polling", False)
             registry.clear(self.session_id)
-            if was_polling:
-                registry.set_value(self.session_id, "polling", True)
             return StructureState.clear_structure()
         return StructureState.load_available_documents
 
     @rx.event
-    def process_all_documents(self):
+    async def process_all_documents(self):
         poll_event = None
         for doc_id in [d.doc_id for d in self.documents if d.status == "uploaded"]:
-            event = self.process_document(doc_id)
+            event = await self.process_document(doc_id)
             if event is not None:
                 poll_event = event
         return poll_event or self._arm_polling()
 
     @rx.event
-    def clear_all_documents(self):
+    async def clear_all_documents(self):
         self._ensure_session()
         logger.info("clear_all_documents", session_id=self.session_id)
         registry = get_registry()
         for doc in self.documents:
             if doc.task_id and doc.status in PROCESSING_STATUSES:
                 try:
-                    celery_app.control.revoke(doc.task_id, terminate=True)
+                    await asyncio.to_thread(
+                        celery_app.control.revoke, doc.task_id, terminate=True
+                    )
                 except Exception as exc:
                     logger.warning("revoke_failed", doc_id=doc.doc_id, error=str(exc))
 
-        was_polling = registry.get_value(self.session_id, "polling", False)
         registry.clear(self.session_id)
-        if was_polling:
-            registry.set_value(self.session_id, "polling", True)
-
+        self.broker_degraded = False
         self.documents = []
         self.document_stats = DocumentStats(**update_document_stats([]))
         return StructureState.clear_structure()

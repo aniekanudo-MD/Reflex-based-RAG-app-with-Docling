@@ -9,7 +9,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 
 from ..core.chat_helpers import extract_message_text
-from ..core.citations import extract_citations
+from ..core.citations import extract_citations, filter_citations
 from ..core.logging_config import get_logger
 from ..core.session_registry import get_registry
 from .base_state import BaseState
@@ -157,8 +157,20 @@ class ChatState(BaseState):
                 logger.info("agent_stream_cancelled", session_id=self.session_id)
             elif not accumulated:
                 accumulated = "No response was generated. Please try again."
+            structures = registry.get_value(self.session_id, "doc_structures", {}) or {}
+            allowed_pages = {
+                str(value.get("filename")): int(
+                    (value.get("summary") or {}).get("num_pages", 0) or 0
+                )
+                for value in structures.values()
+                if isinstance(value, dict) and value.get("filename")
+            }
             citations = [
-                Citation(**item) for item in extract_citations(accumulated)
+                Citation(**item)
+                for item in filter_citations(
+                    extract_citations(accumulated),
+                    allowed_pages,
+                )
             ]
             async with self:
                 self._set_last_message(accumulated, citations)

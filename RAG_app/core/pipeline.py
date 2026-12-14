@@ -46,8 +46,9 @@ def _field_value(item: Any, key: str, default: Any = None) -> Any:
 
 def update_document_stats(documents: Iterable[Any]) -> dict[str, Any]:
     docs = list(documents)
-    completed_pages = sum(int(_field_value(d, "pages", 0) or 0) for d in docs)
-    completed_chunks = sum(int(_field_value(d, "chunks", 0) or 0) for d in docs)
+    completed = [d for d in docs if _field_value(d, "status", "") == "completed"]
+    completed_pages = sum(int(_field_value(d, "pages", 0) or 0) for d in completed)
+    completed_chunks = sum(int(_field_value(d, "chunks", 0) or 0) for d in completed)
     return {
         "total_files": len(docs),
         "total_size_mb": round(

@@ -1,3 +1,5 @@
+<!-- Historical notes from earlier iterations; see README.md and AGENTS.md for current behavior. -->
+
 # Lessons Learned: Rebuilding the Reflex RAG App
 
 ## Overview

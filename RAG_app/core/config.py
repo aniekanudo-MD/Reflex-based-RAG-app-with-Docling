@@ -50,7 +50,7 @@ class Settings:
     redis_url: str = "redis://localhost:6379/0"
     max_upload_bytes: int = 50 * 1024 * 1024
     max_files_per_session: int = 10
-    session_ttl_seconds: int = 3600
+    session_ttl_seconds: int = 86400
     asset_ttl_seconds: int = 3600
     asset_max_bytes: int = 25 * 1024 * 1024
     asset_max_total_bytes: int = 100 * 1024 * 1024
@@ -93,7 +93,7 @@ class Settings:
             redis_url=values.get("REDIS_URL", "redis://localhost:6379/0"),
             max_upload_bytes=max_upload_mb * 1024 * 1024,
             max_files_per_session=_parse_int(values, "MAX_FILES_PER_SESSION", 10, minimum=1),
-            session_ttl_seconds=_parse_int(values, "SESSION_TTL_SECONDS", 3600, minimum=1),
+            session_ttl_seconds=_parse_int(values, "SESSION_TTL_SECONDS", 86400, minimum=1),
             asset_ttl_seconds=_parse_int(values, "ASSET_TTL_SECONDS", 3600, minimum=1),
             asset_max_bytes=_parse_int(values, "ASSET_MAX_BYTES", 25 * 1024 * 1024, minimum=1),
             asset_max_total_bytes=_parse_int(

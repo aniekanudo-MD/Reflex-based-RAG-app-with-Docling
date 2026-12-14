@@ -96,13 +96,20 @@ class DocumentStructureVisualizer:
             return 3
         return 4
 
-    def _get_caption(self, obj: Any) -> str | None:
+    def _get_caption(self, obj: Any, doc: Any) -> str | None:
         caption_text = getattr(obj, "caption_text", None)
         if callable(caption_text):
-            try:
-                caption_text = caption_text()
-            except Exception:
-                caption_text = None
+            resolved = None
+            for args in ((doc,), ()):
+                try:
+                    resolved = caption_text(*args)
+                    break
+                except TypeError:
+                    continue
+                except Exception:
+                    resolved = None
+                    break
+            caption_text = resolved
         if caption_text is None:
             return None
         return str(caption_text)
@@ -118,7 +125,7 @@ class DocumentStructureVisualizer:
                     df = table.export_to_dataframe(doc=doc)
                     prov = getattr(table, "prov", [])
                     page_no = (prov[0].page_no + offset) if prov else None
-                    caption = self._get_caption(table)
+                    caption = self._get_caption(table, doc)
 
                     columns: list[str] = []
                     rows: list[list[str]] = []
@@ -167,7 +174,7 @@ class DocumentStructureVisualizer:
                 prov = getattr(pic, "prov", [])
                 page_no = (prov[0].page_no + offset) if prov else None
                 bbox = prov[0].bbox if prov else None
-                caption = self._get_caption(pic)
+                caption = self._get_caption(pic, doc)
 
                 asset_id = None
                 try:

@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -70,7 +71,7 @@ async def test_poll_transition_sets_indexing_then_completed_only_after_index(
         },
     )
 
-    def fake_index(session_id, chunks):
+    def fake_index(session_id, chunks, **kwargs):
         assert state.documents[0].status == "indexing"
         indexed.append((session_id, len(chunks)))
         return len(chunks)
@@ -127,7 +128,7 @@ async def test_clear_document_removes_upload_chunks_and_structure(registry, monk
         lambda session_id, doc_ids, registry=None: deleted.extend(doc_ids) or 1,
     )
 
-    UploadState.clear_document.fn(state, "doc-1")
+    await UploadState.clear_document.fn(state, "doc-1")
 
     assert [d.doc_id for d in state.documents] == ["doc-2"]
     assert registry.get_value(state.session_id, "uploads") == {"doc-2": b"bytes2"}
@@ -153,6 +154,11 @@ async def test_chat_streaming_adds_citations(registry):
             )
 
     registry.set_value(state.session_id, "agent", FakeAgent())
+    registry.set_value(
+        state.session_id,
+        "doc_structures",
+        {"a.pdf [doc-1]": {"filename": "a.pdf", "summary": {"num_pages": 5}}},
+    )
     await ChatState.process_question.fn(state)
 
     assert state.is_streaming is False
@@ -177,3 +183,97 @@ async def test_chat_cancel_path(registry):
     await ChatState.process_question.fn(state)
     assert state.is_streaming is False
     assert "Generation stopped" in state.chat_history[-1].content
+
+
+async def test_clear_all_then_rearm_polling_works(registry):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="completed", task_id="t1")
+    ]
+    registry.update_values(
+        state.session_id, {"polling": True, "poll_token": "old-token"}
+    )
+    await UploadState.clear_all_documents.fn(state)
+    assert registry.get_value(state.session_id, "poll_token") is None
+    assert not registry.get_value(state.session_id, "polling", False)
+    event = state._arm_polling()
+    assert event is not None
+    assert registry.get_value(state.session_id, "polling") is True
+    assert registry.get_value(state.session_id, "poll_token")
+
+
+async def test_process_document_runs_celery_off_event_loop(registry, monkeypatch):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="uploaded")
+    ]
+    registry.set_value(state.session_id, "uploads", {"doc-1": b"%PDF-1.4"})
+    seen_threads = []
+
+    def fake_apply_async(*args, **kwargs):
+        seen_threads.append(threading.current_thread())
+        return SimpleNamespace(id="task-1")
+
+    monkeypatch.setattr(
+        "RAG_app.state.upload_state.process_document_task.apply_async",
+        fake_apply_async,
+    )
+    event = await UploadState.process_document.fn(state, "doc-1")
+    assert event is not None
+    assert seen_threads and seen_threads[0] is not threading.main_thread()
+    assert state.documents[0].status == "queued"
+    assert state.documents[0].task_id == "task-1"
+
+
+async def test_broker_failure_eventually_surfaces_error(registry, monkeypatch):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="queued", task_id="t1")
+    ]
+    monkeypatch.setattr(
+        "RAG_app.state.upload_state._fetch_task_snapshots",
+        lambda task_ids: {"t1": {"state": "PENDING", "error": "redis refused"}},
+    )
+    for _ in range(3):
+        await state._poll_once()
+    assert state.documents[0].status == "error"
+    assert "Background worker unavailable" in state.documents[0].error_message
+    assert state.broker_degraded is True
+
+
+async def test_clear_during_indexing_discards_late_writes(registry, monkeypatch):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="doc-1", filename="a.pdf", status="processing", task_id="t1")
+    ]
+    monkeypatch.setattr(
+        "RAG_app.state.upload_state._fetch_task_snapshots",
+        lambda task_ids: {
+            "t1": {
+                "state": "SUCCESS",
+                "info": None,
+                "result": {
+                    "success": True,
+                    "stats": {"pages": 1, "chunks": 1},
+                    "chunks": [{"page_content": "a", "metadata": {"doc_id": "doc-1"}}],
+                    "doc_structures": {
+                        "a.pdf [doc-1]": {"doc_id": "doc-1", "summary": {}}
+                    },
+                    "available_documents": ["a.pdf [doc-1]"],
+                },
+            }
+        },
+    )
+
+    def fake_index(session_id, chunks, **kwargs):
+        registry.bump_generation(session_id)
+        raise __import__(
+            "RAG_app.core.indexing", fromlist=["SessionChangedError"]
+        ).SessionChangedError("cleared")
+
+    monkeypatch.setattr(
+        "RAG_app.state.upload_state.index_chunks_for_session", fake_index
+    )
+    await state._poll_once()
+    assert state.documents[0].status == "error"
+    assert registry.get_value(state.session_id, "doc_structures") is None

@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .config import get_settings
+from .logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -20,6 +23,7 @@ class _SessionEntry:
     created_at: float
     last_accessed: float
     data: dict[str, Any] = field(default_factory=dict)
+    generation: int = 0
 
 
 class SessionRegistry:
@@ -112,17 +116,41 @@ class SessionRegistry:
                 entry.data.pop(key, None)
                 entry.last_accessed = self._clock()
 
+    def generation(self, session_id: str) -> int:
+        with self._lock:
+            entry = self._entry(session_id)
+            return entry.generation if entry is not None else 0
+
+    def bump_generation(self, session_id: str) -> int:
+        with self._lock:
+            entry = self._entry(session_id)
+            if entry is None:
+                return 0
+            entry.generation += 1
+            return entry.generation
+
     def clear(self, session_id: str) -> None:
         with self._lock:
             entry = self._entry(session_id)
-            vectorstore = entry.data.get("vectorstore") if entry else None
-            if entry is not None:
-                entry.data = {}
+            if entry is None:
+                return
+            vectorstore = entry.data.get("vectorstore")
+            vector_lock = entry.data.get("vector_lock")
+            entry.generation += 1
+            entry.data = {}
         if vectorstore is not None:
             try:
-                vectorstore.delete_collection()
-            except Exception:
-                pass
+                if vector_lock is not None:
+                    with vector_lock:
+                        vectorstore.delete_collection()
+                else:
+                    vectorstore.delete_collection()
+            except Exception as exc:
+                logger.warning(
+                    "vectorstore_cleanup_failed",
+                    session_id=session_id,
+                    error=str(exc),
+                )
 
     def delete(self, session_id: str) -> None:
         self.clear(session_id)
@@ -132,14 +160,25 @@ class SessionRegistry:
     def purge_expired(self, now: float | None = None) -> int:
         current = self._clock() if now is None else now
         with self._lock:
-            expired = [
+            candidates = [
                 sid
                 for sid, entry in self._store.items()
                 if current - entry.last_accessed >= self._ttl
+                and not entry.data.get("active_work", False)
             ]
-        for sid in expired:
+        removed = 0
+        for sid in candidates:
+            with self._lock:
+                entry = self._store.get(sid)
+                if (
+                    entry is None
+                    or entry.data.get("active_work", False)
+                    or current - entry.last_accessed < self._ttl
+                ):
+                    continue
             self.delete(sid)
-        return len(expired)
+            removed += 1
+        return removed
 
     def session_count(self) -> int:
         with self._lock:

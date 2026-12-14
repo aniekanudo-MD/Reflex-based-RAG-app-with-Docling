@@ -35,7 +35,8 @@ def test_embedding_batches_and_rate_limit_pacing_is_injectable():
     embeddings = embedder.embed_documents(["a", "b", "c"])
     assert len(embeddings) == 3
     assert models.calls == [("test-embed", 2), ("test-embed", 1)]
-    assert waits == [1.0]  # 60 / 60 rpm between the two batches
+    assert len(waits) == 1  # 60 / 60 rpm between the two batches
+    assert 0.9 <= waits[0] <= 1.05
 
 
 async def test_embedding_async_wrapper():

@@ -7,6 +7,7 @@ provides async wrappers so rate-limit sleeps never block the Reflex event loop.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -19,6 +20,14 @@ from .config import get_settings
 from .logging_config import get_logger
 
 logger = get_logger(__name__)
+_rate_lock = threading.Lock()
+_next_slot_at = 0.0
+
+
+def reset_rate_limiter() -> None:
+    global _next_slot_at
+    with _rate_lock:
+        _next_slot_at = 0.0
 
 
 class GeminiEmbedder:
@@ -42,7 +51,6 @@ class GeminiEmbedder:
         self.rpm_limit = rpm_limit or settings.embedding_rpm_limit
         self.max_retries = max_retries or settings.embedding_max_retries
         self._sleep = sleep_fn
-        self._delay_between_batches = 60.0 / self.rpm_limit
 
     @property
     def client(self) -> Any:
@@ -67,6 +75,7 @@ class GeminiEmbedder:
             start = batch_idx * self.batch_size
             batch = texts[start : start + self.batch_size]
             batch_num = batch_idx + 1
+            self._acquire_rate_slot()
             logger.info(
                 "embedding_batch_start",
                 batch_num=batch_num,
@@ -82,11 +91,21 @@ class GeminiEmbedder:
                 total_batches=total_batches,
                 embeddings_returned=len(embeddings),
             )
-            if batch_num < total_batches:
-                logger.info("embedding_rate_limit_wait", seconds=self._delay_between_batches)
-                self._sleep(self._delay_between_batches)
 
         return all_embeddings
+
+    def _acquire_rate_slot(self) -> None:
+        """Process-wide pacing so concurrent embedders respect the same RPM."""
+        global _next_slot_at
+        interval = 60.0 / self.rpm_limit
+        with _rate_lock:
+            now = time.monotonic()
+            wait = max(0.0, _next_slot_at - now)
+            if wait > 0:
+                logger.info("embedding_rate_limit_wait", seconds=round(wait, 3))
+                self._sleep(wait)
+                now += wait
+            _next_slot_at = max(_next_slot_at, now) + interval
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         """Async wrapper that runs blocking SDK/rate-limit logic off-loop."""
@@ -122,7 +141,7 @@ class GeminiEmbedder:
                 )
                 embeddings = [emb.values for emb in response.embeddings]
                 if len(embeddings) != len(texts):
-                    raise ValueError(
+                    raise RuntimeError(
                         f"Embedding count mismatch: got {len(embeddings)}, expected {len(texts)}"
                     )
                 return embeddings
@@ -131,7 +150,7 @@ class GeminiEmbedder:
                 error_msg = str(exc)
                 is_rate_limit = getattr(exc, "code", None) == 429 or "429" in error_msg
                 if is_rate_limit and attempt < self.max_retries:
-                    wait = min(2**attempt, 30)
+                    wait = min(2 ** (attempt - 1), 30)
                     logger.warning(
                         "embedding_rate_limit_retry",
                         attempt=attempt,

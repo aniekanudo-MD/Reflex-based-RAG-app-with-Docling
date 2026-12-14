@@ -14,6 +14,10 @@ from .vector_store import VectorStoreManager
 logger = get_logger(__name__)
 
 
+class SessionChangedError(RuntimeError):
+    """Raised when a session is cleared while indexing is in flight."""
+
+
 def index_chunks_for_session(
     session_id: str,
     chunks_data: Iterable[dict[str, Any]],
@@ -21,6 +25,7 @@ def index_chunks_for_session(
     manager: VectorStoreManager | None = None,
     tool_factory: Callable[..., Any] = create_search_tool,
     agent_factory: Callable[..., Any] = create_documentation_agent,
+    expected_generation: int | None = None,
 ) -> int:
     """Embed and index chunks for a session; create the agent only once.
 
@@ -34,6 +39,11 @@ def index_chunks_for_session(
 
     lock = registry.lock(session_id)
     with lock:
+        if (
+            expected_generation is not None
+            and registry.generation(session_id) != expected_generation
+        ):
+            raise SessionChangedError("Session was cleared during indexing")
         manager = manager or registry.get_value(session_id, "vector_store_manager")
         if manager is None:
             manager = VectorStoreManager()

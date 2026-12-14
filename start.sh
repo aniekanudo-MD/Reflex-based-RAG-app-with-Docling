@@ -38,10 +38,12 @@ if [ ! -f ".env" ]; then
     log "Warning: .env not found. Copy .env.example and set GOOGLE_API_KEY."
 fi
 
-# ─── Optional Codespaces polling transport patch ───
-if [ "$IS_CODESPACE" = "1" ] && [ "${RAG_DISABLE_POLLING_PATCH:-0}" != "1" ]; then
+# ─── Explicit opt-in Codespaces polling transport patch ───
+if [ "${RAG_APPLY_POLLING_PATCH:-0}" = "1" ]; then
     log "Applying Reflex polling transport compatibility patch..."
     uv run python patch_reflex_event.py || log "Warning: polling patch failed"
+elif [ "$IS_CODESPACE" = "1" ]; then
+    log "Polling patch not applied. Set RAG_APPLY_POLLING_PATCH=1 if websocket transport fails."
 fi
 
 # ─── Frontend build ───

@@ -18,7 +18,7 @@ def message_bubble(msg) -> rx.Component:
             spacing="2",
             align="center",
         ),
-        rx.markdown(msg.content, class_name="markdown-body"),
+        rx.markdown(msg.content, use_raw=False, class_name="markdown-body"),
     )
 
     return rx.cond(
@@ -26,7 +26,7 @@ def message_bubble(msg) -> rx.Component:
         rx.hstack(
             rx.spacer(),
             rx.box(
-                rx.markdown(msg.content, class_name="markdown-body"),
+                rx.markdown(msg.content, use_raw=False, class_name="markdown-body"),
                 background=rx.color("orange", 9),
                 color="white",
                 border_radius="16px 16px 0 16px",

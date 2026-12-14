@@ -107,41 +107,21 @@ class VectorStoreManager:
         logger.info("vectorstore_documents_added", chunk_count=len(ids))
 
     def delete_document(self, vectorstore: Chroma, doc_id: str) -> int:
-        """Delete all chunks belonging to ``doc_id`` using public APIs when possible."""
-        deleted = 0
+        """Delete all chunks belonging to ``doc_id`` using public APIs.
+
+        Raises on failure so callers never silently create mixed versions.
+        """
         try:
             existing = vectorstore.get(where={"doc_id": doc_id})
-            existing_ids = existing.get("ids") or []
-            if existing_ids:
-                vectorstore.delete(ids=existing_ids)
-                deleted = len(existing_ids)
-            return deleted
-        except AttributeError:
-            pass
         except Exception as exc:
-            logger.warning("vectorstore_get_failed", doc_id=doc_id, error=str(exc))
+            logger.error("vectorstore_lookup_failed", doc_id=doc_id, error=str(exc))
+            raise RuntimeError(f"Failed to look up chunks for {doc_id}: {exc}") from exc
+        existing_ids = existing.get("ids") or []
+        if not existing_ids:
             return 0
-
-        # Compatibility fallback for older LangChain Chroma wrappers.
         try:
-            collection = getattr(vectorstore, "_collection", None)
-            if collection is not None:
-                collection.delete(where={"doc_id": doc_id})
+            vectorstore.delete(ids=existing_ids)
         except Exception as exc:
-            logger.warning("vectorstore_delete_failed", doc_id=doc_id, error=str(exc))
-        return deleted
-
-    def search_similar(
-        self,
-        vectorstore: Chroma,
-        query: str,
-        k: int = 8,
-        metadata_filter: dict[str, Any] | None = None,
-    ) -> list[Document]:
-        try:
-            if metadata_filter:
-                return vectorstore.similarity_search(query, k=k, filter=metadata_filter)
-            return vectorstore.similarity_search(query, k=k)
-        except Exception as exc:
-            logger.error("vectorstore_search_error", error=str(exc))
-            return []
+            logger.error("vectorstore_delete_failed", doc_id=doc_id, error=str(exc))
+            raise RuntimeError(f"Failed to delete chunks for {doc_id}: {exc}") from exc
+        return len(existing_ids)

@@ -169,9 +169,13 @@ class DocumentProcessor:
                 batch_errors.append(f"pages {start_page + 1}-{end_page}: {exc}")
                 continue
 
+        if batch_errors:
+            detail = "; ".join(batch_errors)
+            raise DocumentProcessingError(
+                f"Failed to process complete PDF {filename}; extraction would be incomplete: {detail}"
+            )
         if not documents:
-            detail = "; ".join(batch_errors) if batch_errors else "no text extracted"
-            raise DocumentProcessingError(f"Failed to process PDF {filename}: {detail}")
+            raise DocumentProcessingError(f"Failed to process PDF {filename}: no text extracted")
         return documents, docling_docs
 
     def _process_single_stream(

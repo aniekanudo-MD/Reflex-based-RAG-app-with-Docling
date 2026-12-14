@@ -57,9 +57,15 @@ def _is_active(status) -> rx.Var:
     return (status == "queued") | (status == "processing") | (status == "indexing")
 
 
+def _is_stoppable(status) -> rx.Var:
+    return (status == "queued") | (status == "processing")
+
+
 def document_card(doc) -> rx.Component:
     is_uploaded = doc.status == "uploaded"
     is_active = _is_active(doc.status)
+    is_stoppable = _is_stoppable(doc.status)
+    is_indexing = doc.status == "indexing"
     is_completed = doc.status == "completed"
     is_error = doc.status == "error"
     is_stopped = doc.status == "stopped"
@@ -74,16 +80,26 @@ def document_card(doc) -> rx.Component:
             flex="1",
         ),
         rx.cond(
-            is_active,
+            is_indexing,
             rx.button(
-                rx.hstack(rx.icon("square", size=12), rx.text("Stop", size="1"), spacing="1"),
-                on_click=lambda: UploadState.stop_processing(doc.doc_id),
-                color_scheme="amber",
+                rx.hstack(rx.icon("loader", size=12), rx.text("Indexing...", size="1"), spacing="1"),
+                disabled=True,
+                color_scheme="orange",
+                variant="soft",
                 size="1",
                 flex="1",
             ),
             rx.cond(
-                is_error | is_stopped,
+                is_stoppable,
+                rx.button(
+                    rx.hstack(rx.icon("square", size=12), rx.text("Stop", size="1"), spacing="1"),
+                    on_click=lambda: UploadState.stop_processing(doc.doc_id),
+                    color_scheme="amber",
+                    size="1",
+                    flex="1",
+                ),
+                rx.cond(
+                    is_error | is_stopped,
                 rx.button(
                     rx.hstack(rx.icon("rotate-ccw", size=12), rx.text("Retry", size="1"), spacing="1"),
                     on_click=lambda: UploadState.retry_document(doc.doc_id),
@@ -100,6 +116,7 @@ def document_card(doc) -> rx.Component:
                     flex="1",
                 ),
             ),
+        ),
         ),
     )
 
@@ -239,6 +256,24 @@ def sidebar() -> rx.Component:
             ),
             rx.divider(),
             upload_zone(),
+            rx.cond(
+                UploadState.broker_degraded,
+                rx.hstack(
+                    rx.icon("triangle-alert", size=14, color=rx.color("red", 9)),
+                    rx.text(
+                        "Worker connection issue. Processing may be delayed.",
+                        size="1",
+                        color=rx.color("red", 11),
+                    ),
+                    spacing="2",
+                    align="center",
+                    padding="0.5em",
+                    border_radius="8px",
+                    background=rx.color("red", 3),
+                    width="100%",
+                    custom_attrs={"role": "alert"},
+                ),
+            ),
             rx.box(
                 doc_list,
                 flex="1",

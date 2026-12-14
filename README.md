@@ -46,19 +46,22 @@ by default; destructive cleanup is opt-in via `RAG_PURGE_TASK_META=1` /
 | `MAX_UPLOAD_MB` | `50` | Per-file size limit |
 | `MAX_SESSION_UPLOAD_MB` | `100` | Total staged upload budget per session |
 | `MAX_FILES_PER_SESSION` | `10` | Files per session |
-| `SESSION_TTL_SECONDS` | `3600` | Inactive session expiry |
+| `SESSION_TTL_SECONDS` | `86400` | Inactive session expiry |
 | `ASSET_TTL_SECONDS` | `3600` | Extracted image asset TTL |
 | `ASSET_MAX_BYTES` | `26214400` | Max single extracted image size |
 | `ASSET_MAX_TOTAL_BYTES` | `104857600` | In-memory asset store budget |
 | `ASSET_BACKEND` | `auto` | `auto`, `redis`, or `memory` asset transport |
+
+Health check: `GET /api/health` reports Redis connectivity, API-key presence, and asset backend.
 | `REDIS_URL` | `redis://localhost:6379/0` | Celery broker/result backend |
 | `CELERY_QUEUE` | `rag_tasks` | Dedicated task queue |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
 
 ### Codespaces
 
-`start.sh` automatically applies the polling transport compatibility patch only
-when `CODESPACE_NAME` is set. Set `RAG_DISABLE_POLLING_PATCH=1` to skip it.
+In Codespaces, set `RAG_APPLY_POLLING_PATCH=1` before running `start.sh` if
+websocket transport fails (the patch rewrites installed Reflex source; it is
+explicitly opt-in). Local development uses websocket transport by default.
 
 ## Architecture
 

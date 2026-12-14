@@ -164,11 +164,8 @@ REDIS_URL=redis://localhost:6379/0                   # Redis broker URL
 ## Build & Run
 
 ```bash
-# Using UV (preferred)
+# Install dependencies
 uv sync
-
-# Or using pip
-pip install -r requirements.txt
 
 # Run the app (unified launcher)
 bash start.sh
@@ -176,11 +173,11 @@ bash start.sh
 
 The `start.sh` script:
 1. Starts Redis server (or checks if running)
-2. Applies Reflex polling transport patch (`patch_reflex_event.py`)
-3. Purges old Celery task metadata from Redis
-4. Purges Celery broker queue
-5. Starts Celery worker with model pre-warming
-6. Starts Reflex app
+2. Applies the Reflex polling transport patch only when `RAG_APPLY_POLLING_PATCH=1` (Codespaces opt-in)
+3. Starts the Celery worker on the dedicated `rag_tasks` queue with model pre-warming
+4. Starts Reflex app
+
+Destructive Redis cleanup is opt-in only (`RAG_PURGE_TASK_META=1`, `RAG_PURGE_QUEUE=1`) and scoped to this app's keys/queue.
 
 The frontend will be on `http://localhost:3001` and the backend API on `http://localhost:8002`.
 
@@ -190,15 +187,22 @@ The frontend will be on `http://localhost:3001` and the backend API on `http://l
 RAG_app/
   core/
     __init__.py
-    session_registry.py      # Session-scoped object registry
-    document_processor.py    # Docling ingestion, batching, overlap
-    embeddings.py            # GeminiEmbedder (bypasses LangChain bug #1704)
-    vector_store.py          # Chunking, embedding, Chroma creation
-    celery_app.py            # Celery configuration with Redis broker
-    celery_tasks.py          # CPU-bound document processing tasks
-    tools.py                 # Agent search tool factory
+    config.py                # Typed validated settings
+    validation.py            # Upload/filename/OOXML security checks
+    session_registry.py      # Thread-safe session registry (TTL, locks, generations)
+    assets.py                # Redis/in-memory image asset store
+    document_processor.py    # Docling ingestion, batching, partial-failure handling
+    pipeline.py              # Pure lifecycle/task payload helpers
+    embeddings.py            # Async-safe Gemini embedder with global rate limiting
+    vector_store.py          # Deterministic chunk IDs, safe delete/replace
+    indexing.py              # Session-scoped indexing, single agent creation
+    celery_app.py            # Celery configuration with dedicated queue
+    celery_tasks.py          # CPU-bound document parsing tasks
+    tools.py                 # Async citation-formatting search tool
     agent.py                 # LangGraph agent factory
-    structure.py             # Pre-serialization for Docling visualization
+    structure.py             # Structured, escaped Docling visualization data
+    citations.py             # Citation extraction/filtering
+    chat_helpers.py          # Stream content normalization
     logging_config.py        # Structured logging with structlog
   state/
     __init__.py

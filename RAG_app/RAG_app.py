@@ -5,17 +5,19 @@ import asyncio
 
 from dotenv import load_dotenv
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 load_dotenv()
 
 import reflex as rx  # noqa: E402
 
 from .core.assets import get_asset_store  # noqa: E402
-from .core.logging_config import logger  # noqa: E402
+from .core.config import get_settings  # noqa: E402
+from .core.logging_config import get_logger  # noqa: E402
 from .pages import dashboard  # noqa: E402
 from .state.base_state import BaseState  # noqa: E402
 
+logger = get_logger(__name__)
 logger.info("app_starting")
 
 app = rx.App()
@@ -24,7 +26,12 @@ app = rx.App()
 async def get_asset(request: Request) -> Response:
     """Serve an extracted image asset by its unguessable ID."""
     asset_id = str(request.path_params.get("asset_id", ""))
-    asset = await asyncio.to_thread(get_asset_store().get, asset_id)
+    try:
+        store = await asyncio.to_thread(get_asset_store)
+        asset = await asyncio.to_thread(store.get, asset_id)
+    except Exception as exc:
+        logger.warning("asset_lookup_failed", error=str(exc))
+        return Response(content=b"Asset storage unavailable", status_code=503)
     if asset is None:
         return Response(content=b"Asset not found or expired", status_code=404)
     return Response(
@@ -37,7 +44,42 @@ async def get_asset(request: Request) -> Response:
     )
 
 
+def _redis_ping(url: str) -> bool:
+    try:
+        import redis
+
+        client = redis.Redis.from_url(
+            url, socket_connect_timeout=0.5, socket_timeout=0.5
+        )
+        return bool(client.ping())
+    except Exception:
+        return False
+
+
+async def health(request: Request) -> Response:
+    """Readiness probe for Redis, API-key presence, and asset backend."""
+    settings = get_settings()
+    redis_ok = await asyncio.to_thread(_redis_ping, settings.redis_url)
+    api_key_ok = bool(settings.google_api_key)
+    try:
+        store = await asyncio.to_thread(get_asset_store)
+        asset_backend = type(store).__name__
+    except Exception:
+        asset_backend = "unavailable"
+    status = "ok" if redis_ok and api_key_ok else "degraded"
+    return JSONResponse(
+        {
+            "status": status,
+            "redis": redis_ok,
+            "api_key_configured": api_key_ok,
+            "asset_backend": asset_backend,
+        },
+        status_code=200 if status == "ok" else 503,
+    )
+
+
 app._api.add_route("/api/assets/{asset_id}", get_asset, methods=["GET"])
+app._api.add_route("/api/health", health, methods=["GET"])
 
 app.add_page(
     dashboard.index,

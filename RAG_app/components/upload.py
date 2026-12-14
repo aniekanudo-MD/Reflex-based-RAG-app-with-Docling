@@ -35,6 +35,7 @@ def upload_zone() -> rx.Component:
             "text/html": [".html", ".htm"],
         },
         max_files=get_settings().max_files_per_session,
+        max_size=get_settings().max_upload_bytes,
         width="100%",
         class_name="upload-zone",
         on_drop=UploadState.handle_upload(rx.upload_files(upload_id="upload_files")),
