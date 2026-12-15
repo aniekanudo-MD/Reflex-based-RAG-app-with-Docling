@@ -2861,7 +2861,7 @@ wheels = [
 
 [[package]]
 name = "reflex-based-rag-app-with-docling"
-version = "0.1.0"
+version = "3.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "celery" },
@@ -2874,7 +2874,6 @@ dependencies = [
     { name = "langchain-text-splitters" },
     { name = "langgraph" },
     { name = "pandas" },
-    { name = "psutil" },
     { name = "pydantic" },
     { name = "pypdf" },
     { name = "python-dotenv" },
@@ -2906,7 +2905,6 @@ requires-dist = [
     { name = "langchain-text-splitters", specifier = ">=0.3.0" },
     { name = "langgraph", specifier = ">=0.2.0" },
     { name = "pandas", specifier = ">=2.0.0" },
-    { name = "psutil", specifier = ">=5.9.0" },
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pypdf", specifier = ">=5.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },

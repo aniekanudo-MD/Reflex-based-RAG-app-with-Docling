@@ -26,7 +26,7 @@ def _status_badge(status) -> rx.Component:
                     "Indexing",
                     rx.cond(
                         status == "completed",
-                        "Ready to chat",
+                        "Ready",
                         rx.cond(
                             status == "error",
                             "Error",
@@ -73,7 +73,7 @@ def document_card(doc) -> rx.Component:
     primary_action = rx.cond(
         is_uploaded,
         rx.button(
-            rx.hstack(rx.icon("play", size=12), rx.text("Process", size="1"), spacing="1"),
+            "Process",
             on_click=lambda: UploadState.process_document(doc.doc_id),
             color_scheme="orange",
             size="1",
@@ -82,7 +82,7 @@ def document_card(doc) -> rx.Component:
         rx.cond(
             is_indexing,
             rx.button(
-                rx.hstack(rx.icon("loader", size=12), rx.text("Indexing...", size="1"), spacing="1"),
+                "Indexing...",
                 disabled=True,
                 color_scheme="orange",
                 variant="soft",
@@ -92,56 +92,64 @@ def document_card(doc) -> rx.Component:
             rx.cond(
                 is_stoppable,
                 rx.button(
-                    rx.hstack(rx.icon("square", size=12), rx.text("Stop", size="1"), spacing="1"),
+                    "Stop",
                     on_click=lambda: UploadState.stop_processing(doc.doc_id),
                     color_scheme="amber",
+                    variant="soft",
                     size="1",
                     flex="1",
                 ),
                 rx.cond(
                     is_error | is_stopped,
-                rx.button(
-                    rx.hstack(rx.icon("rotate-ccw", size=12), rx.text("Retry", size="1"), spacing="1"),
-                    on_click=lambda: UploadState.retry_document(doc.doc_id),
-                    color_scheme="blue",
-                    size="1",
-                    flex="1",
-                ),
-                rx.button(
-                    rx.hstack(rx.icon("refresh-cw", size=12), rx.text("Reprocess", size="1"), spacing="1"),
-                    on_click=lambda: UploadState.process_document(doc.doc_id),
-                    color_scheme="orange",
-                    variant="soft",
-                    size="1",
-                    flex="1",
+                    rx.button(
+                        "Retry",
+                        on_click=lambda: UploadState.retry_document(doc.doc_id),
+                        color_scheme="blue",
+                        variant="soft",
+                        size="1",
+                        flex="1",
+                    ),
+                    rx.button(
+                        "Reprocess",
+                        on_click=lambda: UploadState.process_document(doc.doc_id),
+                        color_scheme="orange",
+                        variant="ghost",
+                        size="1",
+                        flex="1",
+                    ),
                 ),
             ),
-        ),
         ),
     )
 
-    return rx.card(
+    return rx.box(
         rx.vstack(
             rx.hstack(
-                rx.icon("file-text", size=15, color=rx.color("orange", 9)),
-                rx.text(doc.filename, size="2", weight="medium", truncate=True, flex="1"),
+                rx.box(
+                    rx.icon("file-text", size=15, color=rx.color("orange", 9)),
+                    padding="0.35em",
+                    border_radius="8px",
+                    background=rx.color("orange", 3),
+                ),
+                rx.vstack(
+                    rx.text(doc.filename, size="2", weight="medium", truncate=True, width="100%"),
+                    rx.hstack(
+                        rx.text(f"{doc.size_mb} MB", size="1", color=MUTED),
+                        rx.cond(
+                            is_completed,
+                            rx.text(f"• {doc.pages} pages • {doc.chunks} chunks", size="1", color=MUTED),
+                        ),
+                        spacing="1",
+                        align="center",
+                    ),
+                    spacing="0",
+                    align="start",
+                    flex="1",
+                    min_width="0",
+                ),
                 _status_badge(doc.status),
                 spacing="2",
                 align="center",
-                width="100%",
-            ),
-            rx.hstack(
-                rx.text(f"{doc.size_mb} MB", size="1", color=MUTED),
-                rx.spacer(),
-                rx.text(
-                    rx.cond(
-                        is_uploaded,
-                        "Staged",
-                        rx.cond(is_completed, f"{doc.pages} pages", ""),
-                    ),
-                    size="1",
-                    color=MUTED,
-                ),
                 width="100%",
             ),
             rx.cond(
@@ -151,20 +159,12 @@ def document_card(doc) -> rx.Component:
                         value=doc.progress,
                         width="100%",
                         color_scheme="orange",
-                        height="6px",
+                        height="4px",
                         custom_attrs={"aria-label": "Document processing progress"},
                     ),
-                    rx.text(doc.message, size="1", color=MUTED),
+                    rx.text(doc.message, size="1", color=MUTED, truncate=True),
                     spacing="1",
                     width="100%",
-                ),
-            ),
-            rx.cond(
-                is_completed,
-                rx.text(
-                    f"{doc.pages} pages • {doc.chunks} chunks",
-                    size="1",
-                    color=MUTED,
                 ),
             ),
             rx.cond(
@@ -174,37 +174,38 @@ def document_card(doc) -> rx.Component:
             rx.hstack(
                 primary_action,
                 rx.icon_button(
-                    rx.icon("trash-2", size=13),
+                    rx.icon("trash-2", size=12),
                     on_click=lambda: UploadState.clear_document(doc.doc_id),
-                    variant="soft",
+                    variant="ghost",
                     color_scheme="red",
                     size="1",
                     custom_attrs={"aria-label": "Remove document"},
                 ),
-                spacing="2",
+                spacing="1",
                 width="100%",
             ),
             spacing="2",
             width="100%",
         ),
         padding="0.75em",
-        variant="surface",
+        border=f"1px solid {rx.color('slate', 4)}",
+        border_radius="12px",
+        background=rx.color_mode_cond(
+            light=rx.color("slate", 1),
+            dark=rx.color("slate", 2),
+        ),
         width="100%",
     )
 
 
-def _stat_tile(icon: str, value, label: str, color: str) -> rx.Component:
-    return rx.card(
-        rx.vstack(
-            rx.icon(icon, size=16, color=color),
-            rx.text(value, size="4", weight="bold"),
-            rx.text(label, size="1", color=MUTED),
-            align="center",
-            spacing="1",
-        ),
-        padding="0.6em",
-        variant="ghost",
-        width="100%",
+def _stat_tile(value, label: str) -> rx.Component:
+    return rx.vstack(
+        rx.text(value, size="3", weight="bold"),
+        rx.text(label, size="1", color=MUTED),
+        align="center",
+        spacing="0",
+        flex="1",
+        min_width="0",
     )
 
 
@@ -213,24 +214,24 @@ def sidebar() -> rx.Component:
         UploadState.has_documents,
         rx.vstack(
             rx.hstack(
-                rx.heading("Documents", size="2"),
-                rx.badge(UploadState.documents.length(), size="1", variant="soft"),
-                spacing="2",
-                align="center",
+                rx.text("Documents", size="1", weight="medium", color=MUTED),
+                rx.spacer(),
+                rx.badge(UploadState.documents.length(), size="1", variant="soft", color_scheme="gray"),
                 width="100%",
+                align="center",
             ),
             rx.foreach(UploadState.documents, document_card),
             spacing="2",
             width="100%",
         ),
         rx.vstack(
-            rx.icon("file-search", size=28, color=rx.color("slate", 9)),
+            rx.icon("file-search", size=24, color=rx.color("slate", 9)),
             rx.text("No documents yet", size="2", weight="medium"),
-            rx.text("Upload files above to get started", size="1", color=MUTED),
+            rx.text("Drop files above to get started", size="1", color=MUTED),
             align="center",
             justify="center",
             width="100%",
-            padding_y="1.5em",
+            padding_y="1.25em",
             spacing="1",
         ),
     )
@@ -239,35 +240,42 @@ def sidebar() -> rx.Component:
         rx.vstack(
             rx.hstack(
                 rx.box(
-                    rx.icon("bot", size=22, color="white"),
-                    padding="0.4em",
-                    border_radius="10px",
+                    rx.icon("sparkles", size=18, color="white"),
+                    padding="0.35em",
+                    border_radius="9px",
                     background=rx.color("orange", 9),
                 ),
                 rx.vstack(
-                    rx.heading("RAG AI", size="4", weight="bold"),
+                    rx.heading("RAG AI", size="3", weight="bold"),
                     rx.text("Document intelligence", size="1", color=MUTED),
                     spacing="0",
                     align="start",
                 ),
-                spacing="3",
+                rx.spacer(),
+                rx.icon_button(
+                    rx.color_mode_cond(
+                        light=rx.icon("moon", size=14),
+                        dark=rx.icon("sun", size=14),
+                    ),
+                    on_click=rx.toggle_color_mode,
+                    variant="ghost",
+                    color_scheme="gray",
+                    size="1",
+                    custom_attrs={"aria-label": "Toggle color mode"},
+                ),
+                spacing="2",
                 align="center",
                 width="100%",
             ),
-            rx.divider(),
             upload_zone(),
             rx.cond(
                 UploadState.broker_degraded,
                 rx.hstack(
-                    rx.icon("triangle-alert", size=14, color=rx.color("red", 9)),
-                    rx.text(
-                        "Worker connection issue. Processing may be delayed.",
-                        size="1",
-                        color=rx.color("red", 11),
-                    ),
+                    rx.icon("triangle-alert", size=13, color=rx.color("red", 9)),
+                    rx.text("Worker connection issue.", size="1", color=rx.color("red", 11)),
                     spacing="2",
                     align="center",
-                    padding="0.5em",
+                    padding="0.45em 0.6em",
                     border_radius="8px",
                     background=rx.color("red", 3),
                     width="100%",
@@ -278,16 +286,15 @@ def sidebar() -> rx.Component:
                 doc_list,
                 flex="1",
                 min_height="0",
-                max_height=rx.breakpoints(initial="320px", md="none"),
+                max_height=rx.breakpoints(initial="280px", md="none"),
                 overflow_y="auto",
                 width="100%",
             ),
-            rx.divider(),
             rx.cond(
                 UploadState.has_documents,
                 rx.hstack(
                     rx.button(
-                        rx.hstack(rx.icon("play", size=13), rx.text("Process All", size="1"), spacing="2"),
+                        "Process All",
                         on_click=UploadState.process_all_documents,
                         disabled=UploadState.is_processing_any,
                         color_scheme="orange",
@@ -312,9 +319,9 @@ def sidebar() -> rx.Component:
                             spacing="1",
                         ),
                         rx.button(
-                            rx.hstack(rx.icon("trash-2", size=13), rx.text("Clear All", size="1"), spacing="2"),
+                            "Clear",
                             on_click=UploadState.request_clear_all,
-                            variant="soft",
+                            variant="ghost",
                             color_scheme="red",
                             size="2",
                         ),
@@ -324,51 +331,33 @@ def sidebar() -> rx.Component:
                     align="center",
                 ),
             ),
-            rx.grid(
-                _stat_tile("file-text", UploadState.document_stats.total_files, "Files", "orange"),
+            rx.divider(),
+            rx.hstack(
+                _stat_tile(UploadState.document_stats.total_files, "Files"),
                 _stat_tile(
-                    "hard-drive",
-                    f"{UploadState.document_stats.total_size_mb} MB",
-                    "Size",
-                    "sky",
+                    f"{UploadState.document_stats.total_size_mb} MB", "Size"
                 ),
-                _stat_tile("book-open", UploadState.document_stats.total_pages, "Pages", "grass"),
-                _stat_tile("layers", UploadState.document_stats.vector_count, "Chunks", "violet"),
-                columns="2",
-                spacing="2",
+                _stat_tile(UploadState.document_stats.total_pages, "Pages"),
+                _stat_tile(UploadState.document_stats.vector_count, "Chunks"),
                 width="100%",
-                display=rx.breakpoints(initial="none", md="grid"),
+                spacing="1",
+                align="center",
+                display=rx.breakpoints(initial="none", md="flex"),
             ),
             rx.hstack(
-                rx.text(
-                    f"Session: {BaseState.session_id[:8]}...",
-                    size="1",
-                    color=MUTED,
-                ),
+                rx.text(f"Session {BaseState.session_id[:8]}", size="1", color=MUTED),
                 rx.spacer(),
-                rx.icon_button(
-                    rx.color_mode_cond(
-                        light=rx.icon("moon", size=15),
-                        dark=rx.icon("sun", size=15),
-                    ),
-                    on_click=rx.toggle_color_mode,
-                    variant="ghost",
-                    color_scheme="orange",
-                    size="1",
-                    custom_attrs={"aria-label": "Toggle color mode"},
-                ),
                 rx.text(f"v{__version__}", size="1", color=MUTED),
                 width="100%",
                 align="center",
-                spacing="2",
             ),
             spacing="3",
             height="100%",
-            padding="1.25em",
+            padding="1em",
             width="100%",
         ),
-        width=rx.breakpoints(initial="100%", md="360px"),
-        max_width=rx.breakpoints(initial="100%", md="360px"),
+        width=rx.breakpoints(initial="100%", md="310px"),
+        max_width=rx.breakpoints(initial="100%", md="310px"),
         height=rx.breakpoints(initial="auto", md="100dvh"),
         position=rx.breakpoints(initial="relative", md="sticky"),
         top="0",
@@ -386,19 +375,14 @@ def sidebar() -> rx.Component:
 
 def layout(content: rx.Component) -> rx.Component:
     return rx.flex(
-        rx.el.a(
-            "Skip to content",
-            href="#main-content",
-            class_name="skip-link",
-        ),
         sidebar(),
         rx.box(
             content,
             id="main-content",
             flex="1",
             min_width="0",
-            padding="1.25em",
-            overflow_y="auto",
+            padding=rx.breakpoints(initial="0.75em", md="1.25em 1.5em"),
+            overflow_y=rx.breakpoints(initial="visible", md="hidden"),
             height=rx.breakpoints(initial="auto", md="100dvh"),
             order=rx.breakpoints(initial="1", md="0"),
             background=rx.color_mode_cond(
@@ -407,7 +391,7 @@ def layout(content: rx.Component) -> rx.Component:
             ),
         ),
         direction=rx.breakpoints(initial="column", md="row"),
-        align_items="start",
+        align_items="stretch",
         min_height="100dvh",
         width="100%",
     )

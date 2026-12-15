@@ -12,6 +12,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from .config import get_settings
 from .logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -41,6 +42,11 @@ class DocumentProcessor:
             pipeline_options.do_table_structure = True
             pipeline_options.generate_picture_images = True
             pipeline_options.images_scale = 2.0
+            try:
+                if get_settings().docling_force_full_page_ocr:
+                    pipeline_options.ocr_options.force_full_page_ocr = True
+            except Exception:
+                pass
             self._converter = DocumentConverter(
                 format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)}
             )

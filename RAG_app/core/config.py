@@ -24,6 +24,13 @@ def _parse_int(env: Mapping[str, str], name: str, default: int, minimum: int = 0
     return value
 
 
+def _parse_bool(env: Mapping[str, str], name: str, default: bool = False) -> bool:
+    raw = env.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _parse_float(env: Mapping[str, str], name: str, default: float) -> float:
     raw = env.get(name)
     if raw is None or raw.strip() == "":
@@ -57,6 +64,7 @@ class Settings:
     max_session_upload_bytes: int = 100 * 1024 * 1024
     max_total_upload_bytes: int = 512 * 1024 * 1024
     asset_signing_secret: str | None = None
+    docling_force_full_page_ocr: bool = False
     celery_queue: str = "rag_tasks"
 
     def __post_init__(self) -> None:
@@ -122,6 +130,9 @@ class Settings:
             * 1024
             * 1024,
             asset_signing_secret=values.get("ASSET_SIGNING_SECRET") or None,
+            docling_force_full_page_ocr=_parse_bool(
+                values, "DOCLING_FORCE_FULL_PAGE_OCR", False
+            ),
             celery_queue=values.get("CELERY_QUEUE", "rag_tasks"),
         )
 

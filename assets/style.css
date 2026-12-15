@@ -80,16 +80,26 @@ body {
 }
 
 .markdown-body pre {
-    background-color: #1c1917;
-    color: #fafaf9;
-    padding: 0.9em;
-    border-radius: 8px;
+    background: linear-gradient(180deg, #0b1220 0%, #111827 100%) !important;
+    color: #e2e8f0 !important;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    padding: 1em 1.1em;
+    border-radius: 12px;
     overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.84em;
+    line-height: 1.55;
+    white-space: pre;
+    tab-size: 2;
+    margin: 0.9em 0;
 }
 
 .markdown-body pre code {
-    background: transparent;
-    padding: 0;
+    background: transparent !important;
+    color: inherit !important;
+    padding: 0 !important;
+    font-family: inherit;
+    font-size: inherit;
 }
 
 .markdown-body table {
@@ -103,22 +113,6 @@ body {
     border: 1px solid rgba(148, 163, 184, 0.35);
     padding: 0.5em 0.65em;
     text-align: left;
-}
-
-/* Skip link: hidden until keyboard focus. */
-.skip-link {
-    position: absolute;
-    left: -9999px;
-    top: 0;
-    z-index: 1000;
-    background: #ea580c;
-    color: #fff;
-    padding: 0.6em 1em;
-    border-radius: 0 0 8px 0;
-}
-
-.skip-link:focus {
-    left: 0;
 }
 
 /* Visible keyboard focus for non-Radix focusable elements too. */

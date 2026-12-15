@@ -165,7 +165,7 @@ class ChatState(BaseState):
                         continue
                     accumulated += content
                     now = time.monotonic()
-                    if now - last_flush >= 0.05:
+                    if now - last_flush >= 0.016:
                         async with self:
                             self._set_last_message(accumulated)
                         last_flush = now

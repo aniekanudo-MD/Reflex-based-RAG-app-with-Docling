@@ -43,6 +43,7 @@ by default; destructive cleanup is opt-in via `RAG_PURGE_TASK_META=1` /
 | `EMBEDDING_BATCH_SIZE` | `100` | Max texts per API call |
 | `EMBEDDING_RPM_LIMIT` | `5` | Requests/minute pacing |
 | `EMBEDDING_MAX_RETRIES` | `5` | Retries on 429 |
+| `DOCLING_FORCE_FULL_PAGE_OCR` | `0` | Force full-page OCR for image-heavy/slide PDFs |
 | `MAX_UPLOAD_MB` | `50` | Per-file size limit |
 | `MAX_SESSION_UPLOAD_MB` | `100` | Total staged upload budget per session |
 | `MAX_FILES_PER_SESSION` | `10` | Files per session |
@@ -58,6 +59,11 @@ by default; destructive cleanup is opt-in via `RAG_PURGE_TASK_META=1` /
 | `LOG_LEVEL` | `INFO` | Log verbosity |
 
 Asset URLs are short-lived HMAC-signed capability links (5-minute expiry).
+
+If a slide/image-heavy PDF extracts garbled or incomplete text, set
+`DOCLING_FORCE_FULL_PAGE_OCR=1` in `.env` and restart the Celery worker
+(`bash start.sh`) to force full-page OCR. OCR quality still depends on the
+source image resolution and RapidOCR model.
 
 Health check: `GET /api/health` reports Redis connectivity, API-key presence, and asset backend.
 
