@@ -227,7 +227,7 @@ uv run python -m compileall RAG_app
 **Verification run:**
 
 ```text
-.venv/bin/pytest        69 passed
+.venv/bin/pytest        71 passed
 .venv/bin/ruff check .  All checks passed
 .venv/bin/reflex compile  Success
 ```
