@@ -215,3 +215,7 @@ __marimo__/
 .env
 .env.local
 .env.*.local
+
+# Runtime logs and pidfiles
+logs/
+*.pid
