@@ -145,7 +145,14 @@ logger.error("task_failed", error=str(e), doc_id=doc_id)
 
 ## Environment Variables
 
-Create a `.env` file in the project root:
+The repo supports **[Varlock](https://varlock.dev)** as the preferred local-secret workflow:
+
+- `.env.schema` is committed and declares required/optional keys, types, and sensitivity.
+- `.env.local` is git-ignored and holds local secrets (optionally encrypted with `varlock encrypt --file .env.local`).
+- Validate with `varlock load`; run commands with `varlock run -- bash start.sh` / `varlock run -- uv run pytest`.
+- A plain `.env` created from `.env.example` remains supported for non-Varlock setups.
+
+Example values (`.env.local` or `.env`):
 
 ```bash
 # Required
@@ -223,7 +230,8 @@ RAG_app/
 assets/
   favicon.ico
   style.css
-  thumbnail.png              # Project screenshot for portfolio
+  thumbnail.png              # Project card thumbnail
+  screenshots/               # README gallery (dashboard/chat/analysis/diagram)
 rxconfig.py
 pyproject.toml
 .env.example

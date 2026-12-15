@@ -35,7 +35,12 @@ fi
 
 # ─── Environment file ───
 if [ ! -f ".env" ]; then
-    log "Warning: .env not found. Copy .env.example and set GOOGLE_API_KEY."
+    if [ -n "${GOOGLE_API_KEY:-}" ]; then
+        log "No .env file; using injected environment (e.g. varlock run)."
+    else
+        log "Warning: .env not found and GOOGLE_API_KEY is unset."
+        log "Use 'varlock run -- bash start.sh' or copy .env.example to .env."
+    fi
 fi
 
 # ─── Explicit opt-in Codespaces polling transport patch ───
