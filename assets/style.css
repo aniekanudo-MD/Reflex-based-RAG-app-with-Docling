@@ -1,26 +1,47 @@
-/* Global styles. Prefer Reflex/Radix props in components; only stable,
-   app-owned class names and element selectors are styled here. */
+/* Vellum — Document Studio global stylesheet.
+   Matte architectural surfaces, Plus Jakarta Sans UI/prose, JetBrains Mono code & tabular-nums. */
 
 :root {
-    --font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
-        Roboto, sans-serif;
-    --focus-ring: #ea580c;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont,
+        'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco,
+        Consolas, monospace;
+    --focus-ring: #059669;
+}
+
+.dark,
+[data-theme='dark'] {
+    --focus-ring: #10b981;
 }
 
 html {
     scroll-behavior: smooth;
 }
 
-body {
-    font-family: var(--font-family);
+body,
+.radix-themes {
+    font-family: var(--font-sans);
     margin: 0;
     padding: 0;
 }
 
-/* Scrollbars (correct ::-webkit-* pseudo-elements). */
+code,
+pre,
+kbd,
+samp,
+.font-mono {
+    font-family: var(--font-mono);
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+}
+
+/* Scrollbars */
 ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -28,40 +49,90 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: #cbd5e0;
-    border-radius: 4px;
+    background: #d6d3cc;
+    border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: #a0aec0;
+    background: #bcb7ae;
 }
 
 .dark ::-webkit-scrollbar-thumb,
 [data-theme='dark'] ::-webkit-scrollbar-thumb {
-    background: #44403c;
+    background: #222b36;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover,
 [data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
-    background: #57534e;
+    background: #334155;
 }
 
-/* App-owned surfaces. */
+/* Upload dropzone */
 .upload-zone {
-    transition: border-color 0.2s ease, background-color 0.2s ease;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
+/* Chat scroll container */
 .chat-scroll {
     overflow-anchor: auto;
 }
 
+/* Single-border composer shell: strip inner Radix textarea/input borders & shadows */
+.composer-shell .rt-TextAreaRoot,
+.composer-shell .rt-TextAreaInput,
+.composer-shell textarea,
+.composer-shell input {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background: transparent;
+}
+
+.composer-shell textarea {
+    field-sizing: content;
+    min-height: 36px;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+.composer-shell .rt-TextAreaRoot:focus-within,
+.composer-shell textarea:focus,
+.composer-shell textarea:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.composer-shell:focus-within {
+    border-color: var(--focus-ring);
+}
+
+/* Markdown prose typography */
 .markdown-body {
+    font-family: var(--font-sans);
+    font-size: 0.9375rem;
     line-height: 1.65;
     overflow-wrap: anywhere;
 }
 
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    margin-top: 1.1em;
+    margin-bottom: 0.45em;
+    line-height: 1.3;
+}
+
+.markdown-body h1:first-child,
+.markdown-body h2:first-child,
+.markdown-body h3:first-child {
+    margin-top: 0;
+}
+
 .markdown-body p {
-    margin: 0.5em 0;
+    margin: 0.55em 0;
 }
 
 .markdown-body p:first-child {
@@ -72,32 +143,43 @@ body {
     margin-bottom: 0;
 }
 
+.markdown-body ul,
+.markdown-body ol {
+    margin: 0.55em 0;
+    padding-left: 1.35em;
+}
+
+.markdown-body li {
+    margin: 0.28em 0;
+}
+
 .markdown-body code {
-    background-color: rgba(234, 88, 12, 0.12);
-    padding: 0.15em 0.35em;
-    border-radius: 4px;
-    font-size: 0.9em;
+    font-family: var(--font-mono);
+    background-color: rgba(16, 185, 129, 0.12);
+    padding: 0.15em 0.38em;
+    border-radius: 5px;
+    font-size: 0.86em;
 }
 
 .markdown-body pre {
-    background: linear-gradient(180deg, #0b1220 0%, #111827 100%) !important;
-    color: #e2e8f0 !important;
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    padding: 1em 1.1em;
-    border-radius: 12px;
+    background: #0b0e11;
+    color: #e2e8f0;
+    border: 1px solid #222b36;
+    padding: 0.95em 1.1em;
+    border-radius: 10px;
     overflow-x: auto;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.84em;
     line-height: 1.55;
     white-space: pre;
     tab-size: 2;
-    margin: 0.9em 0;
+    margin: 0.85em 0;
 }
 
 .markdown-body pre code {
-    background: transparent !important;
-    color: inherit !important;
-    padding: 0 !important;
+    background: transparent;
+    color: inherit;
+    padding: 0;
     font-family: inherit;
     font-size: inherit;
 }
@@ -105,22 +187,38 @@ body {
 .markdown-body table {
     border-collapse: collapse;
     width: 100%;
-    margin: 0.75em 0;
+    margin: 0.85em 0;
+    font-size: 0.875rem;
 }
 
 .markdown-body th,
 .markdown-body td {
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    padding: 0.5em 0.65em;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    padding: 0.55em 0.75em;
     text-align: left;
 }
 
-/* Visible keyboard focus for non-Radix focusable elements too. */
+.markdown-body th {
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.06);
+}
+
+/* Hierarchy rows */
+.hierarchy-row:last-child {
+    border-bottom: none;
+}
+
+/* Suppress focus ring on tabpanels while keeping crisp keyboard focus on controls */
+[role="tabpanel"]:focus {
+    outline: none;
+}
+
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+[role="tab"]:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
 }
@@ -128,7 +226,7 @@ textarea:focus-visible {
 @keyframes message-appear {
     from {
         opacity: 0;
-        transform: translateY(6px);
+        transform: translateY(4px);
     }
     to {
         opacity: 1;
@@ -138,12 +236,7 @@ textarea:focus-visible {
 
 @media (prefers-reduced-motion: no-preference) {
     .chat-scroll > div > div {
-        animation: message-appear 0.18s ease-out;
-    }
-
-    button:not(:disabled):hover {
-        transform: translateY(-1px);
-        transition: transform 0.15s ease;
+        animation: message-appear 0.16s ease-out;
     }
 }
 
@@ -159,9 +252,5 @@ textarea:focus-visible {
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
-    }
-
-    button:not(:disabled):hover {
-        transform: none;
     }
 }

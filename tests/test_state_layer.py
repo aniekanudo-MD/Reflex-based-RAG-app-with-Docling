@@ -323,3 +323,99 @@ async def test_process_all_returns_none_when_nothing_uploaded(registry):
         DocumentItem(doc_id="doc-1", filename="a.pdf", status="completed")
     ]
     assert await UploadState.process_all_documents.fn(state) is None
+
+
+async def test_upload_state_pending_and_completed_counts(registry):
+    state = make_state(UploadState)
+    state.documents = [
+        DocumentItem(doc_id="1", filename="a.pdf", status="uploaded"),
+        DocumentItem(doc_id="2", filename="b.pdf", status="error"),
+        DocumentItem(doc_id="3", filename="c.pdf", status="stopped"),
+        DocumentItem(doc_id="4", filename="d.pdf", status="completed"),
+        DocumentItem(doc_id="5", filename="e.pdf", status="processing"),
+    ]
+    assert state.pending_document_count == 3
+    assert state.has_pending_documents is True
+    assert state.completed_document_count == 1
+    assert state.has_completed_documents is True
+
+
+def test_chat_state_key_down_and_confirm_clear(registry):
+    state = make_state(ChatState)
+    state.current_question = "Hello"
+    assert state.cannot_send is False
+    # Shift+Enter should not submit
+    assert ChatState.handle_key_down.fn(state, "Enter", {"shift_key": True}) is None
+    # Plain Enter submits
+    assert ChatState.handle_key_down.fn(state, "Enter", {"shift_key": False}) is not None
+
+    state.current_question = "   "
+    assert state.cannot_send is True
+    assert ChatState.handle_key_down.fn(state, "Enter", {"shift_key": False}) is None
+
+    # Starter prompt without an agent returns a toast event without polluting chat_history
+    toast_event = ChatState.ask_starter_prompt.fn(state, "Summarize key takeaways")
+    assert toast_event is not None
+    assert state.chat_history == []
+
+    ChatState.request_clear_history.fn(state)
+    assert state.confirm_clear is True
+    ChatState.cancel_clear_history.fn(state)
+    assert state.confirm_clear is False
+
+
+async def test_structure_state_labels_citation_and_content_types(registry):
+    from RAG_app.state.structure_state import StructureState
+
+    state = make_state(StructureState)
+    registry.set_value(
+        state.session_id,
+        "doc_structures",
+        {
+            "report.pdf [doc-1]": {
+                "doc_id": "doc-1",
+                "filename": "report.pdf",
+                "summary": {
+                    "num_pages": 5,
+                    "num_texts": 10,
+                    "num_tables": 1,
+                    "num_pictures": 1,
+                    "text_types": {"section_header": 3, "list_item": 7},
+                },
+            },
+            "report.pdf [doc-2]": {
+                "doc_id": "doc-2",
+                "filename": "report.pdf",
+                "summary": {"num_pages": 2},
+            },
+        },
+    )
+
+    await StructureState.open_citation.fn(state, "report.pdf")
+    assert state.active_tab == "structure"
+    assert state.selected_document == "report.pdf [doc-1]"
+    assert state.available_document_labels == ["report.pdf", "report.pdf (2)"]
+
+    await StructureState.load_document_structure.fn(state)
+    labels = [item.label for item in state.content_type_items]
+    assert labels == ["List Item", "Section Header"]
+
+    StructureState.open_lightbox.fn(state, "/api/assets/1", "Figure 1", "A chart")
+    assert state.lightbox_open is True
+    assert state.lightbox_title == "Figure 1"
+    StructureState.set_lightbox_open.fn(state, False)
+    assert state.lightbox_open is False
+
+    from RAG_app.state.structure_state import HierarchyItem
+
+    state.current_hierarchy = [
+        HierarchyItem(text="Introduction", level=1, page_str="p. 1"),
+        HierarchyItem(text="Model Architecture", level=2, page_str="p. 2"),
+        HierarchyItem(text="Appendix A", level=3, page_str="p. 9"),
+    ]
+    assert len(state.filtered_hierarchy) == 3
+    StructureState.set_hierarchy_filter.fn(state, "arch")
+    assert [item.text for item in state.filtered_hierarchy] == ["Model Architecture"]
+    StructureState.select_document.fn(state, "report.pdf [doc-2]")
+    assert state.hierarchy_filter == ""
+

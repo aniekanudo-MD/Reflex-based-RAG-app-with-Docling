@@ -10,29 +10,25 @@
 
 A document-intelligence RAG application that parses PDFs, DOCX, PPTX, and HTML with Docling, indexes them with Gemini embeddings, and answers questions through a streaming LangGraph agent with source citations. It provides per-document processing controls, document-structure analysis, and isolated per-browser sessions. Background parsing runs in Celery workers with Redis, while the Reflex UI stays responsive.
 
-## Screenshot
+## Screenshots
 
-![RAG AI dashboard](assets/screenshots/dashboard.png)
+### Vellum — Document Studio & Live Processing
 
-*Upload, process, and manage documents in the left panel; ask cited questions in the main chat canvas.*
+![Vellum dashboard and Docling processing](assets/screenshots/dashboard.png)
 
-### Chat with citations
+*Upload, process, and monitor documents in the left sidebar with real-time Docling progress, distinct status badges, and starter prompt cards.*
 
-![Chat with streamed answer and citations](assets/screenshots/chat.png)
+### Chat with citations & diagram rendering
 
-*Token-streamed answers, readable citations, and a stop control that works even during a stalled response.*
+![Vellum chat with streamed answer and diagram block](assets/screenshots/chat.png)
 
-### Document analysis
+*Token-streamed answers with inline source citations, crisp code/diagram blocks, one-click copy, and an auto-growing multi-line composer.*
 
-![Document analysis dashboard](assets/screenshots/analysis.png)
+### Document Studio (Analysis)
 
-*Per-document summary, hierarchy, tables, and extracted images rendered as structured, escaped components.*
+![Vellum Document Studio analysis dashboard](assets/screenshots/analysis.png)
 
-### Diagram/code rendering
-
-![Diagram rendering in chat](assets/screenshots/diagram.png)
-
-*Fenced code blocks are styled as readable diagram/code panels for architecture and workflow explanations.*
+*Per-document KPI summary, humanized content-type breakdown, searchable heading hierarchy, structured tables, and click-to-zoom extracted images.*
 
 ## Features
 

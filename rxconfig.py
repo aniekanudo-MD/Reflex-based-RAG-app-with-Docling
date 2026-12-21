@@ -22,10 +22,10 @@ config = rx.Config(
         rx.plugins.RadixThemesPlugin(
             theme=rx.theme(
                 appearance="dark",
-                accent_color="orange",
+                accent_color="jade",
                 gray_color="slate",
-                radius="large",
-                panel_background="translucent",
+                radius="medium",
+                panel_background="solid",
             )
         ),
     ],

@@ -20,7 +20,12 @@ from .state.base_state import BaseState  # noqa: E402
 logger = get_logger(__name__)
 logger.info("app_starting")
 
-app = rx.App()
+app = rx.App(
+    stylesheets=[
+        "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
+        "/style.css",
+    ],
+)
 
 
 async def get_asset(request: Request) -> Response:
@@ -97,5 +102,7 @@ _add_route("/api/health", health, ["GET"])
 app.add_page(
     dashboard.index,
     route="/",
+    title="Vellum — Document Studio",
+    description="Grounded document intelligence & structural analysis",
     on_load=BaseState.on_load,
 )

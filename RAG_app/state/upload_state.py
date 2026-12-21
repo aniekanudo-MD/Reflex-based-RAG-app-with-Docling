@@ -40,6 +40,7 @@ class DocumentItem(BaseModel):
     doc_id: str = ""
     filename: str = ""
     size_mb: float = 0.0
+    size_display: str = "0.00 MB"
     status: str = "uploaded"
     progress: int = 0
     message: str = "Ready"
@@ -54,6 +55,7 @@ class DocumentItem(BaseModel):
 class DocumentStats(BaseModel):
     total_files: int = 0
     total_size_mb: float = 0.0
+    total_size_display: str = "0.00 MB"
     total_pages: int = 0
     vector_count: int = 0
 
@@ -93,6 +95,7 @@ class UploadState(BaseState):
     document_stats: DocumentStats = DocumentStats()
     broker_degraded: bool = False
     confirm_clear: bool = False
+    mobile_drawer_open: bool = False
 
     @rx.var
     def is_processing_any(self) -> bool:
@@ -105,6 +108,24 @@ class UploadState(BaseState):
     @rx.var
     def has_completed_documents(self) -> bool:
         return any(d.status == "completed" for d in self.documents)
+
+    @rx.var
+    def completed_document_count(self) -> int:
+        return sum(1 for d in self.documents if d.status == "completed")
+
+    @rx.var
+    def pending_document_count(self) -> int:
+        return sum(
+            1 for d in self.documents if d.status in ("uploaded", "error", "stopped")
+        )
+
+    @rx.var
+    def has_pending_documents(self) -> bool:
+        return self.pending_document_count > 0
+
+    @rx.event
+    def set_mobile_drawer_open(self, open: bool):
+        self.mobile_drawer_open = open
 
     def _get_uploads(self) -> dict[str, bytes]:
         return dict(get_registry().get_value(self.session_id, "uploads", {}) or {})
@@ -170,6 +191,7 @@ class UploadState(BaseState):
                     )
                 doc.filename = safe_name
                 doc.size_mb = round(len(data) / (1024 * 1024), 4)
+                doc.size_display = f"{len(data) / (1024 * 1024):.2f} MB"
                 doc.status = "uploaded"
                 doc.message = "Ready to process"
                 self._save_upload(doc.doc_id, data)
@@ -204,7 +226,9 @@ class UploadState(BaseState):
         self._update_stats()
 
     def _update_stats(self) -> None:
-        self.document_stats = DocumentStats(**update_document_stats(self.documents))
+        stats = update_document_stats(self.documents)
+        stats["total_size_display"] = f"{float(stats.get('total_size_mb', 0.0)):.2f} MB"
+        self.document_stats = DocumentStats(**stats)
 
     def _touch_documents(self) -> None:
         self.documents = [DocumentItem(**d.model_dump()) for d in self.documents]
@@ -626,12 +650,23 @@ class UploadState(BaseState):
 
     @rx.event
     async def process_all_documents(self):
-        uploaded_ids = [d.doc_id for d in self.documents if d.status == "uploaded"]
-        if not uploaded_ids:
+        pending_docs = [
+            d for d in self.documents if d.status in ("uploaded", "error", "stopped")
+        ]
+        if not pending_docs:
             return None
         poll_event = None
-        for doc_id in uploaded_ids:
-            event = await self.process_document(doc_id)
+        for doc in pending_docs:
+            if doc.status in ("error", "stopped"):
+                doc.status = "uploaded"
+                doc.error_message = ""
+                doc.progress = 0
+                doc.message = "Ready"
+                doc.task_id = ""
+                doc.failure_count = 0
+                doc.queued_at = 0.0
+                self._touch_documents()
+            event = await self.process_document(doc.doc_id)
             if event is not None:
                 poll_event = event
         return poll_event
@@ -662,7 +697,9 @@ class UploadState(BaseState):
         self.confirm_clear = False
         self.broker_degraded = False
         self.documents = []
-        self.document_stats = DocumentStats(**update_document_stats([]))
+        stats = update_document_stats([])
+        stats["total_size_display"] = "0.00 MB"
+        self.document_stats = DocumentStats(**stats)
         return StructureState.clear_structure()
 
     def _get_doc(self, doc_id: str) -> DocumentItem | None:

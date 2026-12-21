@@ -36,16 +36,40 @@ class ChatState(BaseState):
     chat_history: list[ChatMessage] = []
     current_question: str = ""
     is_streaming: bool = False
+    confirm_clear: bool = False
     thread_id: str = "main_conversation"
+
+    @rx.var
+    def cannot_send(self) -> bool:
+        return self.is_streaming or not bool(self.current_question.strip())
 
     @rx.event
     def set_question(self, value: str):
         self.current_question = value
 
     @rx.event
-    def handle_key_down(self, key: str):
-        if key == "Enter" and not self.is_streaming:
+    def handle_key_down(self, key: str, key_info: dict[str, bool] | None = None):
+        shift_held = bool((key_info or {}).get("shift_key", False))
+        if key == "Enter" and not shift_held and not self.cannot_send:
             return ChatState.process_question
+
+    @rx.event
+    def ask_starter_prompt(self, prompt: str):
+        self._ensure_session()
+        if self.is_streaming:
+            return None
+        if get_registry().get_value(self.session_id, "agent") is None:
+            return rx.toast.info("Upload and process a document first.")
+        self.current_question = prompt
+        return ChatState.process_question
+
+    @rx.event
+    def request_clear_history(self):
+        self.confirm_clear = True
+
+    @rx.event
+    def cancel_clear_history(self):
+        self.confirm_clear = False
 
     @rx.event
     def cancel_streaming(self):
@@ -61,6 +85,7 @@ class ChatState(BaseState):
             old_thread=self.thread_id,
         )
         self.chat_history = []
+        self.confirm_clear = False
         self.thread_id = str(uuid.uuid4())
 
     def _set_last_message(
@@ -165,7 +190,7 @@ class ChatState(BaseState):
                         continue
                     accumulated += content
                     now = time.monotonic()
-                    if now - last_flush >= 0.016:
+                    if now - last_flush >= 0.05:
                         async with self:
                             self._set_last_message(accumulated)
                         last_flush = now
